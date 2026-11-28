@@ -132,7 +132,7 @@ h1,h2,h3{color:inherit}h1{font-weight:760;letter-spacing:-1.1px}h2{font-weight:7
 .sidebar .brand{padding:0 6px}
 .sidebar .brand-mark,.sidebar .brand-mark img{width:38px;height:38px}
 .nav-label{margin:16px 12px 6px}
-.nav{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;gap:1px;align-content:start}
+.nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;gap:1px;align-content:start}
 .nav button{padding:8px 12px;gap:11px;font-size:13.5px;border-radius:9px}
 .nav button .icon{width:18px;height:18px;flex:none}
 .nav-sub button{padding-top:7px;padding-bottom:7px}
