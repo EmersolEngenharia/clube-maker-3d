@@ -56,7 +56,7 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
    const b=await body(req),email=creds(b),name=str(b.name,'Nome',80),familyName=str(b.familyName,'Família',80);preference(b);
    if(!payerDocument(b.document)||!whatsappNumber(b.whatsapp))fail('Informe CPF/CNPJ válido e WhatsApp celular com DDD.');
    if(b.responsible!==true)fail('O cadastro da família deve ser feito pelo responsável adulto.');
-   if(!['monthly','annual'].includes(b.plan))fail('Plano inválido.');
+   if(b.plan==='annual')fail('A anuidade foi encerrada. A participação é pela mensalidade, que vira créditos para imprimir.');if(b.plan!=='monthly')fail('Plano inválido.');
    const inv=await one('SELECT * FROM enrollment_invites WHERE token=? AND expires>?',hash(str(b.token,'Convite',150)),Date.now());
    if(!inv||inv.uses>=inv.max_uses)fail('Convite indisponível.',410);
    if(await one('SELECT id FROM users WHERE email=?',email))fail('Este e-mail já está cadastrado.');
@@ -94,7 +94,7 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
   const fam=path.match(/^\/api\/families\/(\d+)\/edit$/);
   if(fam&&method==='POST'){
    const id=Number(fam[1]),f=await familyAccess(id,u),b=await body(req);let plan=f.plan,allowance=f.allowance;
-   if(canOperate(u)){if(!['monthly','annual'].includes(b.plan))fail('Plano inválido.');plan=b.plan;allowance=integer(b.allowance,'Franquia em minutos',0,60000);
+   if(canOperate(u)){if(b.plan==='annual'&&f.plan!=='annual')fail('A anuidade foi encerrada. A participação é pela mensalidade, que vira créditos para imprimir.');if(!['monthly','annual'].includes(b.plan))fail('Plano inválido.');plan=b.plan;allowance=integer(b.allowance,'Franquia em minutos',0,60000);
     const balance=await quota.balance(id);if(allowance<balance.baseAllowance-balance.baseAvailable)fail('A franquia não pode ficar abaixo das horas da franquia já usadas e reservadas neste mês.');
    }
    await run('UPDATE families SET name=?,plan=?,allowance=? WHERE id=?',str(b.name,'Família',80),plan,allowance,id);await audit(u,'family.edit',id);json(res,{ok:true});return true;

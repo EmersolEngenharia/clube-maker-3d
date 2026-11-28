@@ -30,7 +30,7 @@ test('itens adicionais entram no total, na proposta e na cobrança',async t=>{
  function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};}
  const admin=client(),guardian=client(),learner=client(),op=client(),fin=client();
  await admin('/setup',{name:'Emerson',email:'admin@extra.test',password:pass});
- const family=await admin('/families',{name:'Família Itens',plan:'monthly'});
+ const family=await admin('/families',{name:'Família Itens',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:family.id,cents:100000,reason:'Créditos de teste'});
  async function enroll(c,role,email){const inv=await admin('/invites',{familyId:family.id,role});await c('/register',{token:inv.token,name:email.split('@')[0],email,password:pass});}
  await enroll(guardian,'guardian','marina@extra.test');
  await enroll(learner,'learner','ana@extra.test');
@@ -69,10 +69,10 @@ test('itens adicionais entram no total, na proposta e na cobrança',async t=>{
  await op(`/projects/${bad.id}/quote`,quoteBody);
  const seen=await guardian(`/projects/${bad.id}`);
  assert.deepEqual(seen.extra_items,[{description:'Argola de chaveiro',quantity:14,unitCents:35}]);
- assert.equal(seen.quote.extraCost,600);
+ assert.equal(seen.quote.extraCost,500);
  assert.equal(seen.quote.materialCost,1200);
  assert.equal(seen.quote.itemsCost,490);
- assert.equal(seen.quote.total,2090);
+ assert.equal(seen.quote.total,1990);
  assert.equal(seen.bonus_cents,200);
  assert.match(seen.events.map(e=>e.text).join('\n'),/Itens adicionais: Argola de chaveiro \(14 ×/);
  assert.match(seen.events.map(e=>e.text).join('\n'),/Argola à parte do filamento/);
@@ -80,15 +80,15 @@ test('itens adicionais entram no total, na proposta e na cobrança',async t=>{
  assert.match(notices.history.map(m=>m.body).join('\n'),/Argola de chaveiro \(14 ×/);
  assert.match(notices.history.map(m=>m.body).join('\n'),/itens adicionais/);
  await guardian(`/projects/${bad.id}/approve`,{total:seen.quote.total-1,included:seen.quote.included},409);
- await guardian(`/projects/${bad.id}/approve`,{total:2090,included:seen.quote.included});
+ await guardian(`/projects/${bad.id}/approve`,{total:1990,included:seen.quote.included});
  const queued=await guardian(`/projects/${bad.id}`);
  assert.equal(queued.status,'queued');
- assert.equal(queued.charge,2090);
+ assert.equal(queued.charge,1990);
  await op(`/schedule/bookings/${bad.id}/update`,{minutes:120,note:'O fatiamento passou de 1 h para 2 h.'});
  const requoted=await guardian(`/projects/${bad.id}`);
  assert.deepEqual(requoted.extra_items,[{description:'Argola de chaveiro',quantity:14,unitCents:35}]);
  assert.equal(requoted.minutes,120);
- assert.equal(requoted.charge,1200+1200+490-200);
+ assert.equal(requoted.charge,1000+1200+490-200);
  const done=await order();
  await op(`/projects/${done.id}/quote`,quoteBody);
  const ready=await guardian(`/projects/${done.id}`);
@@ -96,7 +96,7 @@ test('itens adicionais entram no total, na proposta e na cobrança',async t=>{
  await op(`/projects/${done.id}/finish`,{minutes:30,grams:50});
  const settled=await guardian(`/projects/${done.id}`);
  assert.equal(settled.status,'ready');
- assert.equal(settled.charge,300+600+490-200);
+ assert.equal(settled.charge,250+600+490-200);
  assert.deepEqual(settled.extra_items,[{description:'Argola de chaveiro',quantity:14,unitCents:35}]);
  const dash=await guardian('/dashboard');
  assert.equal(dash.balance.itemsCost,490);

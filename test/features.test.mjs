@@ -30,7 +30,7 @@ test('perfis, famílias, equipe, convites e publicações com autorização',asy
  function client(){let cookie='';const raw=async(path,b,headers={})=>{const r=await fetch(base+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie,...headers},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return r;};const call=async(path,b,status=200)=>{const r=await raw('/api'+path,b),value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};call.raw=raw;return call;}
  const admin=client(),guardian=client(),learner=client(),other=client(),anon=client();
  await admin('/setup',{name:'Admin',email:'admin@test.example',password:pass});
- const f=await admin('/families',{name:'Família Um',plan:'monthly'}),f2=await admin('/families',{name:'Família Dois',plan:'annual'});
+ const f=await admin('/families',{name:'Família Um',plan:'monthly'}),f2=await admin('/families',{name:'Família Dois',plan:'monthly'});await admin('/families',{name:'Família Anual',plan:'annual'},400);await admin('/billing/credits/adjust',{familyId:f.id,cents:100000,reason:'Créditos de teste'});
  async function register(c,role,email,family=f.id){const inv=await admin('/invites',{familyId:family,role});await c('/register',{token:inv.token,name:email,email,password:pass,avatar:'cat',theme:'ocean'});return (await c('/session')).user;}
  const g=await register(guardian,'guardian','guardian@test.example'),l=await register(learner,'learner','learner@test.example');await register(other,'guardian','other@test.example',f2.id);
  await t.test('WhatsApp privado, horas concedidas e cupom de uso único',async()=>{
@@ -70,9 +70,10 @@ test('perfis, famílias, equipe, convites e publicações com autorização',asy
   assert.equal((await anon.raw(`/api/avatars/${g.id}`)).status,401);
  });
  await t.test('nomes, plano, franquia e participantes editáveis sem alterar histórico',async()=>{
-  await admin(`/families/${f.id}/edit`,{name:'Família Criativa',plan:'annual',allowance:900});
+  await admin(`/families/${f.id}/edit`,{name:'Família Criativa',plan:'annual',allowance:900},400);
+  await admin(`/families/${f.id}/edit`,{name:'Família Criativa',plan:'monthly',allowance:900});
   await guardian(`/families/${f.id}/edit`,{name:'Família Marina',plan:'monthly',allowance:60000});
-  const own=(await guardian('/dashboard')).family;assert.equal(own.allowance,900);assert.equal(own.plan,'annual');
+  const own=(await guardian('/dashboard')).family;assert.equal(own.allowance,900);assert.equal(own.plan,'monthly');
   await other(`/families/${f.id}/edit`,{name:'Intruso'},403);await learner(`/families/${f.id}/edit`,{name:'Intruso'},403);
   const p=await admin('/dependents',{familyId:f.id,name:'Ana',ageGroup:'child'});
   await guardian('/dependents',{id:p.id,familyId:f.id,name:'Ana Maria',ageGroup:'teen',notes:'Gosta de foguetes',active:false});
@@ -99,7 +100,7 @@ test('perfis, famílias, equipe, convites e publicações com autorização',asy
  });
  await t.test('convite de inscrição é limitado, pode ser encerrado e cria família',async()=>{
   const inv=await admin('/enrollment-invites',{label:'Oficina maker',maxUses:1,days:7});
-  assert.equal((await anon('/enrollment?token='+inv.token)).hours,12);
+  {const c=await anon('/enrollment?token='+inv.token);assert.equal(c.hours,0);assert.equal(c.extra,500);assert.equal(c.monthly,15000);}
   const newcomer=client(),entry={token:inv.token,name:'Novo',familyName:'Família Nova',email:'novo@test.example',password:pass,plan:'monthly',responsible:true,document:'52998224725',whatsapp:'64999991234'};
   await newcomer('/enroll',{...entry,responsible:false},400);
   await newcomer('/enroll',entry);assert.equal((await newcomer('/dashboard')).family.name,'Família Nova');

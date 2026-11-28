@@ -1,7 +1,7 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
-const initialSettings={monthly:15000,annual:150000,hours:12,extra:600,markup:20,materials:[{name:'PLA',cost:10000,colors:['Branco','Azul','Verde','Laranja'],active:true}]};
+const initialSettings={monthly:15000,hours:0,extra:500,markup:20,materials:[{name:'PLA',cost:10000,colors:['Branco','Azul','Verde','Laranja'],active:true}]};
 export function postgresSQL(sql){let n=0,quoted=false,out='';for(let i=0;i<sql.length;i++){const c=sql[i];if(c==="'"){if(quoted&&sql[i+1]==="'"){out+="''";i++;continue;}quoted=!quoted;}out+=c==='?'&&!quoted?'$'+(++n):c;}return out;}
 // Old local files were created before cost_cents. Copy the linked cash amount once, when the column appears.
 export function ensureStockCost(sqlite){
@@ -11,6 +11,19 @@ export function ensureStockCost(sqlite){
  sqlite.exec('UPDATE stock_lots SET cost_cents=COALESCE((SELECT cents FROM cash_entries WHERE id=stock_lots.entry_id),0)');
  return true;
 }
+// Old local files only allow membership and project charges. Rebuild the table once to accept credit top-ups.
+export function ensureCreditPurpose(sqlite){
+ const row=sqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='billing_contracts'").get();
+ if(!row||row.sql.includes("'credit'"))return false;
+ const create=row.sql.replace("CHECK(purpose IN ('membership','project'))","CHECK(purpose IN ('membership','project','credit'))").replace(/^CREATE TABLE (IF NOT EXISTS )?"?billing_contracts"?/,'CREATE TABLE billing_contracts_next');
+ if(!create.includes('billing_contracts_next')||!create.includes("'credit'"))throw new Error('Não foi possível atualizar billing_contracts para créditos.');
+ sqlite.exec('PRAGMA foreign_keys=OFF');
+ try{sqlite.exec('BEGIN');sqlite.exec(create);sqlite.exec('INSERT INTO billing_contracts_next SELECT * FROM billing_contracts');sqlite.exec('DROP TABLE billing_contracts');sqlite.exec('ALTER TABLE billing_contracts_next RENAME TO billing_contracts');sqlite.exec('COMMIT');}
+ catch(e){sqlite.exec('ROLLBACK');throw e;}
+ finally{sqlite.exec('PRAGMA foreign_keys=ON');}
+ sqlite.exec(readFileSync(new URL('./db/billing.sql',import.meta.url),'utf8'));
+ return true;
+}
 export async function createDatabase({data}){
  const mode=process.env.DATABASE_MODE||'sqlite';
  if(process.env.NODE_ENV==='production'&&mode!=='postgres')throw new Error('Produção exige DATABASE_MODE=postgres.');
@@ -18,7 +31,7 @@ export async function createDatabase({data}){
  let queue=Promise.resolve();
  async function exclusive(fn){const prev=queue;let release;queue=new Promise(r=>release=r);await prev;try{return await fn();}finally{release();}}
  if(mode==='sqlite'){
-  const {DatabaseSync}=await import('node:sqlite');mkdirSync(data,{recursive:true});sqlite=new DatabaseSync(join(data,'maker.sqlite'));sqlite.exec(readFileSync(new URL('./db/sqlite.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/extensions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/finance.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/attribution.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/billing.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/messaging.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/models.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/gallery.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/schedule.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/terms.sql',import.meta.url),'utf8'));
+  const {DatabaseSync}=await import('node:sqlite');mkdirSync(data,{recursive:true});sqlite=new DatabaseSync(join(data,'maker.sqlite'));sqlite.exec(readFileSync(new URL('./db/sqlite.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/extensions.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/finance.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/attribution.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/billing.sql',import.meta.url),'utf8'));ensureCreditPurpose(sqlite);sqlite.exec(readFileSync(new URL('./db/credits.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/messaging.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/models.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/gallery.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/schedule.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('./db/terms.sql',import.meta.url),'utf8'));
   for(const col of ['bonus_minutes INTEGER NOT NULL DEFAULT 0','bonus_cents INTEGER NOT NULL DEFAULT 0','custom_rates INTEGER NOT NULL DEFAULT 0',"extra_items TEXT NOT NULL DEFAULT '[]'","picked_up_at TEXT"]){try{sqlite.exec('ALTER TABLE projects ADD COLUMN '+col);}catch{/* banco novo já nasce com as colunas */}}
   ensureStockCost(sqlite);
   sqlite.prepare('INSERT OR IGNORE INTO settings VALUES(1,?)').run(JSON.stringify(initialSettings));
@@ -43,6 +56,7 @@ export async function createDatabase({data}){
   await pglite.exec(readFileSync(new URL('./db/finance-postgres.sql',import.meta.url),'utf8'));
   await pglite.exec(readFileSync(new URL('./db/attribution-postgres.sql',import.meta.url),'utf8'));
   await pglite.exec(readFileSync(new URL('./db/billing-postgres.sql',import.meta.url),'utf8'));
+  await pglite.exec(readFileSync(new URL('./db/credits-postgres.sql',import.meta.url),'utf8'));
   await pglite.exec(readFileSync(new URL('./db/messaging-postgres.sql',import.meta.url),'utf8'));
   await pglite.exec(readFileSync(new URL('./db/models-postgres.sql',import.meta.url),'utf8'));
   await pglite.exec(readFileSync(new URL('./db/gallery-postgres.sql',import.meta.url),'utf8'));
@@ -95,13 +109,14 @@ export async function createDatabase({data}){
  }
  const api={one,all,run,snapshot,withRequest,transaction:fn=>withRequest(fn,true),close:async()=>{if(sqlite)sqlite.close();if(pool)await pool.end();if(pglite)await pglite.close();}};
  if(mode==='postgres'){
-  const schema=await api.one("SELECT to_regclass('maker3d.user_preferences') AS profiles,to_regclass('maker3d.posts') AS posts,to_regclass('maker3d.audit_log') AS audit,to_regclass('maker3d.benefits') AS benefits,to_regclass('maker3d.guardian_contacts') AS contacts,to_regclass('maker3d.cash_entries') AS finance,to_regclass('maker3d.benefit_allocations') AS allocations,to_regclass('maker3d.team_permissions') AS permissions,to_regclass('maker3d.cash_attributions') AS attributions,to_regclass('maker3d.billing_contracts') AS billing,to_regclass('maker3d.family_automation') AS automation,to_regclass('maker3d.whatsapp_outbox') AS outbox,to_regclass('maker3d.broadcast_deliveries') AS broadcasts,to_regclass('maker3d.message_extras') AS extras,to_regclass('maker3d.model_links') AS models,to_regclass('maker3d.gallery_items') AS gallery,to_regclass('maker3d.print_slots') AS schedule,to_regclass('maker3d.terms_acceptances') AS terms");
+  const schema=await api.one("SELECT to_regclass('maker3d.user_preferences') AS profiles,to_regclass('maker3d.posts') AS posts,to_regclass('maker3d.audit_log') AS audit,to_regclass('maker3d.benefits') AS benefits,to_regclass('maker3d.guardian_contacts') AS contacts,to_regclass('maker3d.cash_entries') AS finance,to_regclass('maker3d.benefit_allocations') AS allocations,to_regclass('maker3d.team_permissions') AS permissions,to_regclass('maker3d.cash_attributions') AS attributions,to_regclass('maker3d.billing_contracts') AS billing,to_regclass('maker3d.credit_entries') AS credits,to_regclass('maker3d.family_automation') AS automation,to_regclass('maker3d.whatsapp_outbox') AS outbox,to_regclass('maker3d.broadcast_deliveries') AS broadcasts,to_regclass('maker3d.message_extras') AS extras,to_regclass('maker3d.model_links') AS models,to_regclass('maker3d.gallery_items') AS gallery,to_regclass('maker3d.print_slots') AS schedule,to_regclass('maker3d.terms_acceptances') AS terms");
   const exempt=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='exempt'");
   const bonus=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='bonus_minutes'");
   const rates=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='custom_rates'");
   const extraItems=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='extra_items'");
   const picked=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='picked_up_at'");
   const stockCost=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='stock_lots' AND column_name='cost_cents'");
+  if(!schema.credits){await api.close();throw new Error('Atualize o banco com db/credits-postgres.sql (créditos da família) antes de publicar esta versão.');}
   if(!schema.profiles||!schema.posts||!schema.audit||!schema.benefits||!schema.contacts||!schema.finance||!schema.allocations||!schema.permissions||!schema.attributions||!schema.billing||!schema.automation||!schema.outbox||!schema.broadcasts||!schema.extras||!schema.models||!schema.gallery||!schema.schedule||!schema.terms||!exempt||!bonus||!rates||!extraItems||!picked||!stockCost){await api.close();throw new Error('Atualize o banco com a migração de perfis e db/benefits-upgrade.sql e db/finance-postgres.sql e db/attribution-postgres.sql e db/billing-postgres.sql e db/messaging-postgres.sql (incluindo comunicados e anexos da conversa) e db/models-postgres.sql e db/gallery-postgres.sql e db/schedule-postgres.sql e db/terms-postgres.sql e db/exempt-postgres.sql e supabase/migrations/20261119140000_maker3d_quote_bonus.sql e supabase/migrations/20261119220000_maker3d_quote_extra_items.sql e supabase/migrations/20261119230000_maker3d_picked_up.sql e supabase/migrations/20261120000000_maker3d_stock_lot_cost.sql antes de iniciar.');}
  }
  if(mode==='postgres'&&process.env.NODE_ENV==='production'){const role=await api.one('SELECT current_user AS name');if(role.name!=='maker3d_app'){await api.close();throw new Error('Use o usuário dedicado maker3d_app na conexão de produção.');}}

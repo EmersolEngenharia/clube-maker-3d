@@ -6,9 +6,9 @@ import {join} from 'node:path';
 import {createDatabase} from '../db.mjs';
 import {createTerms,draftText} from '../terms.mjs';
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});},str=(v,label,max=500)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail(label);return v.trim();};
-const cfg={monthly:15000,annual:150000,hours:12,extra:600,markup:20,materials:[]};
+const cfg={monthly:15000,hours:0,extra:500,markup:20,materials:[]};
 test('rascunho inicial usa os valores do clube e não é publicado sozinho',()=>{
- const text=draftText(cfg);assert.match(text,/R\$\s150,00/);assert.match(text,/R\$\s1\.500,00/);assert.match(text,/12 horas de impressão/);assert.match(text,/R\$\s6,00 por hora/);assert.match(text,/acrescido de 20%/);assert.doesNotMatch(text,/\{[a-z_]+\}/);
+ const text=draftText(cfg);assert.match(text,/mensal, de R\$\s150,00/);assert.match(text,/créditos não vencem/i);assert.match(text,/custa R\$\s5,00, proporcional ao minuto/);assert.match(text,/acrescido de 20%/);assert.doesNotMatch(text,/anual|cota|R\$\s1\.500/i);assert.doesNotMatch(text,/\{[a-z_]+\}/);
 });
 test('regulamento: publicação, aceite do responsável, bloqueio e nova versão',async t=>{
  const data=await mkdtemp(join(tmpdir(),'maker-terms-')),db=await createDatabase({data});t.after(async()=>{await db.close();await rm(data,{recursive:true,force:true});});

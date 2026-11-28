@@ -1,14 +1,14 @@
 ## 1. O clube
 
-O Clube Maker 3D é um espaço de criatividade e fabricação digital da Emersol, em Itumbiara–GO. O portal maker3d.emersol.ai organiza pedidos, agenda da impressora, cota de horas e pagamentos. Este regulamento vale para todas as famílias participantes e é aceito pelo responsável, que responde também pelos dependentes cadastrados.
+O Clube Maker 3D é um espaço de criatividade e fabricação digital da Emersol, em Itumbiara–GO. O portal maker3d.emersol.ai organiza pedidos, agenda da impressora, créditos e pagamentos. Este regulamento vale para todas as famílias participantes e é aceito pelo responsável, que responde também pelos dependentes cadastrados.
 
-## 2. Participação e cota de horas
+## 2. Participação e créditos
 
-- Participação mensal de {mensalidade} ou anual de {anuidade}.
-- Cada família tem {horas} horas de impressão por mês, renovadas no dia 1º, no horário de Brasília. Horas não usadas não acumulam.
-- A cota é da família e compartilhada entre os participantes cadastrados.
-- Horas além da cota custam {hora_extra} por hora, proporcionais ao minuto, sujeitas à disponibilidade da impressora.
-- O filamento é cobrado à parte, pelo custo do material acrescido de {acrescimo}%.
+- A participação é mensal, de {mensalidade}. O valor pago entra como créditos da família para imprimir.
+- A família pode adicionar mais créditos a qualquer momento, por PIX, no valor que quiser. A equipe também pode gerar um PIX de créditos com o valor combinado.
+- Os créditos não vencem e são compartilhados pelos participantes cadastrados da família.
+- A hora de impressão custa {hora_extra}, proporcional ao minuto, sujeita à disponibilidade da impressora.
+- O filamento é cobrado pelo custo do material acrescido de {acrescimo}%.
 
 ## 3. Agenda e fila da impressora
 
@@ -19,16 +19,17 @@ O Clube Maker 3D é um espaço de criatividade e fabricação digital da Emersol
 
 ## 4. Custos e pagamento
 
-- Antes de confirmar, o portal mostra o valor previsto: horas além da cota e filamento.
-- Em agendamentos feitos pela família, vale o consumo real registrado pela equipe ao concluir. Em orçamentos preparados pela equipe, o valor aprovado é o teto.
-- O pagamento é feito por PIX, pelo link enviado ao WhatsApp do responsável principal. A baixa é automática quando o pagamento é confirmado.
-- Com valores em atraso, a equipe pode suspender novos agendamentos até a regularização.
+- Antes de confirmar, o portal mostra o valor previsto: horas de impressão e filamento.
+- Ao aprovar, o valor previsto fica reservado nos créditos. É preciso ter créditos disponíveis para aprovar ou agendar.
+- Quando a peça fica pronta, o valor sai dos créditos. Em agendamentos feitos pela família, vale o consumo real registrado pela equipe. Em orçamentos preparados pela equipe, o valor aprovado é o teto.
+- Não há um PIX por pedido. A mensalidade e as recargas são pagas por PIX, pelo link enviado ao WhatsApp do responsável principal, e entram nos créditos quando o pagamento é confirmado.
+- Se o consumo real deixar o saldo negativo, novos agendamentos dependem de uma recarga.
 
 ## 5. Cancelamento e falhas
 
-- O cancelamento é gratuito até o início da impressão e devolve as horas reservadas.
+- O cancelamento é gratuito até o início da impressão e devolve o valor reservado aos créditos.
 - Depois que a impressão começa, não há cancelamento automático: a família conversa com a equipe.
-- Uma impressão que falha por problema da máquina não é cobrada e devolve as horas. Uma nova tentativa passa por nova validação.
+- Uma impressão que falha por problema da máquina não debita créditos. Uma nova tentativa passa por nova validação.
 
 ## 6. Segurança e supervisão
 

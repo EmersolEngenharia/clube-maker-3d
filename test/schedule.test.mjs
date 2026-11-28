@@ -14,6 +14,7 @@ import {mqtt,parsePackets,mergeReport,toStatus,startBridge} from '../scripts/pri
 import {createDatabase} from '../db.mjs';
 import {createQuota} from '../quota.mjs';
 import {createBilling} from '../payments/billing.mjs';
+import {createCredits,addCredit} from '../credits.mjs';
 import {ProviderError} from '../payments/provider.mjs';
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});},str=(v,label,max=500)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail(label);return v.trim();},integer=(v,label,min,max)=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail(label);return v;},num=(v,label,min,max)=>{if(typeof v!=='number'||!(v>=min&&v<=max))fail(label);return v;};
 const MIN=60000,at=(day,h,m=0)=>fromLocal(day,h*60+m);
@@ -76,26 +77,28 @@ test('estado da impressora: token, privacidade da câmera e aviso de término',a
  clockNow+=10*60000;assert.equal((await printer.status(owner)).state,'offline');
 });
 // Service-level fixture: real database, quota and billing; WhatsApp and the gateway are recorded in memory.
-async function fixture(t,{chargeWhen='finish',createCharge=null}={}){
+async function fixture(t,{chargeWhen='finish',createCharge=null,wallet=true}={}){
  const db=await database(t),sent=[];let time=Date.parse('2026-11-09T13:00:00Z'),charges=0,cancels=0;
  await db.transaction(async()=>{await db.run("INSERT INTO users(id,email,name,password,role) VALUES(1,'admin@test.example','Equipe','hash','admin')");for(const [id,name] of [[1,'Família A'],[2,'Família B']])await db.run('INSERT INTO families(id,name,allowance,created) VALUES(?,?,120,?)',id,name,'2026-01-01');
   await db.run("INSERT INTO users(id,email,name,password,role,family_id) VALUES(2,'a@test.example','Ana','hash','guardian',1),(3,'b@test.example','Bia','hash','guardian',2),(4,'c@test.example','Caio','hash','learner',1)");
   for(const [fid,uid] of [[1,2],[2,3]])await db.run("INSERT INTO family_automation(family_id,primary_guardian_id,document,created,updated) VALUES(?,?,'12345678909','2026-01-01','2026-01-01')",fid,uid);
-  await db.run('INSERT INTO schedule_settings(id,value) VALUES(1,?)',JSON.stringify({chargeWhen}));});
+  await db.run('INSERT INTO schedule_settings(id,value) VALUES(1,?)',JSON.stringify({chargeWhen}));
+  if(wallet)for(const fid of [1,2])await addCredit(db,{familyId:fid,kind:'adjust',cents:100000,description:'Créditos de teste',sourceKey:'test:'+fid});});
+ const credits=wallet?createCredits({db,fail,str,integer}):null;
  const config=async()=>({monthly:15000,annual:150000,extra:600,markup:20,materials:[{name:'PLA',cost:10000,colors:['Azul','Verde'],active:true}]});
  const provider={id:'asaas',createCharge:createCharge||(async input=>({provider:'asaas',gatewayChargeId:'pay_'+(++charges),checkoutUrl:'https://www.asaas.com/i/'+charges,status:'pending',amount:input.amountCents})),cancelCharge:async()=>{cancels++;},cancelSubscription:async()=>{}};
  const broadcasts={notifyFamily:async m=>{sent.push({to:'family:'+m.familyId,text:m.text});return {queued:1};},notifyTeam:async m=>{sent.push({to:'team',text:m.text});return {queued:1};},tick:async()=>{}};
  let schedule;const billing=createBilling({db,fail,str,integer,config,provider,env:{ASAAS_ENV:'sandbox'},notify:e=>schedule.onPaid(e)});
  const event=(id,text)=>db.run('INSERT INTO events(project_id,text,created) VALUES(?,?,?)',id,text,new Date(time).toISOString());
- schedule=createSchedule({db,quota:createQuota(db),billing,broadcasts,config,fail,str,num,integer,event,clock:()=>new Date(time),env:{},body:async req=>req.b,json:(res,obj)=>{res.out=obj;}});
+ schedule=createSchedule({db,quota:createQuota(db),billing,credits,broadcasts,config,fail,str,num,integer,event,clock:()=>new Date(time),env:{},body:async req=>req.b,json:(res,obj)=>{res.out=obj;}});
  const call=(u,path,b)=>db.transaction(async()=>{const res={};if(!await schedule.route({url:path,b},res,path.split('?')[0],b===undefined?'GET':'POST',u))fail('rota',404);return res.out;});
  const users={admin:{id:1,role:'admin',name:'Equipe'},ana:{id:2,role:'guardian',family_id:1,name:'Ana'},bia:{id:3,role:'guardian',family_id:2,name:'Bia'},caio:{id:4,role:'learner',family_id:1,name:'Caio'}};
  const booking=(o={})=>({name:'Vaso',participant:'Ana',quantity:1,minutes:180,filaments:[{material:'PLA',color:'Azul',grams:100}],startsAt:at('2026-11-09',14).toISOString(),...o});
  const project=id=>db.one('SELECT * FROM projects WHERE id=?',id);
  // Mirrors what the order routes do around the hooks.
  const start=id=>db.transaction(async()=>{const p=await project(id);await schedule.beforeStart(p);await db.run("UPDATE projects SET status='printing' WHERE id=?",id);await schedule.onStarted(p,users.admin);});
- const finish=(id,minutes,grams,options={})=>db.transaction(async()=>{const p=await project(id),s=await schedule.settle(p,minutes,grams);await db.run("UPDATE projects SET status='ready',actual_minutes=?,actual_grams=?,used=?,charge=?,updated=? WHERE id=?",minutes,grams,s.used,s.charge,new Date(time).toISOString(),id);await schedule.onFinished(p,users.admin,options);});
- return {db,schedule,billing,call,users,booking,project,start,finish,sent,advance:m=>{time+=m*MIN;},charges:()=>charges,cancels:()=>cancels,now:()=>time};
+ const finish=(id,minutes,grams,options={})=>db.transaction(async()=>{const p=await project(id),s=await schedule.settle(p,minutes,grams);await db.run("UPDATE projects SET status='ready',actual_minutes=?,actual_grams=?,used=?,charge=?,updated=? WHERE id=?",minutes,grams,s.used,s.charge,new Date(time).toISOString(),id);if(credits)await credits.sync(id,users.admin);await schedule.onFinished(p,users.admin,options);});
+ return {db,schedule,billing,credits,call,users,booking,project,start,finish,sent,advance:m=>{time+=m*MIN;},charges:()=>charges,cancels:()=>cancels,now:()=>time};
 }
 test('agendamento conta na cota, some para as outras famílias e passa por validação e edição da equipe',async t=>{
  const f=await fixture(t),{users:u}=f;
@@ -116,20 +119,24 @@ test('agendamento conta na cota, some para as outras famílias e passa por valid
  // The owner may still change it before validation; afterwards only the team can, and the family is told.
  await f.call(u.ana,`/api/schedule/bookings/${id}/update`,{minutes:150});assert.equal((await f.project(id)).charge,1500);
  await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});assert.ok(f.sent.at(-1).to==='family:1'&&/confirmado pela equipe/.test(f.sent.at(-1).text));
- assert.match(f.sent.at(-1).text,/Valor previsto: R\$\s15,00 \(R\$\s3,00 de horas além da cota \+ R\$\s12,00 de filamento\)/);
+ assert.match(f.sent.at(-1).text,/Valor previsto: R\$\s15,00 \(R\$\s3,00 de horas de impressão \+ R\$\s12,00 de filamento\), debitado dos créditos da família/);
  await assert.rejects(f.call(u.ana,`/api/schedule/bookings/${id}/update`,{minutes:100}),/já validou/);await assert.rejects(f.call(u.admin,`/api/schedule/bookings/${id}/update`,{minutes:100}),/Motivo/);
  await f.call(u.admin,`/api/schedule/bookings/${id}/update`,{minutes:240,filaments:[{material:'PLA',color:'Verde',grams:150}],startsAt:at('2026-11-10',9).toISOString(),note:'O fatiamento deu 4 h e 150 g.'});
- p=await f.project(id);assert.deepEqual([p.minutes,p.grams,p.included,p.charge],[240,150,120,3000]);const told=f.sent.at(-1);assert.equal(told.to,'family:1');assert.match(told.text,/tempo: 2 h 30 min → 4 h/);assert.match(told.text,/valor previsto: R\$\s15,00 → R\$\s30,00/);assert.match(told.text,/O fatiamento deu/);assert.match(told.text,/Valor previsto: R\$\s30,00 \(R\$\s12,00 de horas além da cota \+ R\$\s18,00 de filamento\)/);
+ p=await f.project(id);assert.deepEqual([p.minutes,p.grams,p.included,p.charge],[240,150,120,3000]);const told=f.sent.at(-1);assert.equal(told.to,'family:1');assert.match(told.text,/tempo: 2 h 30 min → 4 h/);assert.match(told.text,/valor previsto: R\$\s15,00 → R\$\s30,00/);assert.match(told.text,/O fatiamento deu/);assert.match(told.text,/Valor previsto: R\$\s30,00 \(R\$\s12,00 de horas de impressão \+ R\$\s18,00 de filamento\)/);
  // Cancelling frees the slot.
  await f.db.transaction(async()=>{await f.db.run("UPDATE projects SET status='cancelled',included=0,charge=0 WHERE id=?",id);await f.schedule.onCancelled(p,u.ana);});
  assert.equal((await f.call(u.bia,'/api/schedule?from=2026-11-09&days=3')).slots.length,0);assert.ok(/cancelou/.test(f.sent.at(-1).text));
+ // Sem créditos suficientes o agendamento não entra; a reserva usa só o disponível.
+ await f.db.transaction(()=>addCredit(f.db,{familyId:2,kind:'adjust',cents:-99000,description:'Teste',sourceKey:'test:low'}));
+ assert.equal((await f.call(u.bia,'/api/schedule/quote',f.booking())).credits,1000);
+ await assert.rejects(f.call(u.bia,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-10',9).toISOString()})),e=>e.status===402&&/Créditos insuficientes/.test(e.message));
 });
 test('aprendiz reserva o horário, mas o custo depende do responsável',async t=>{
  const f=await fixture(t),{users:u}=f,{id}=await f.call(u.caio,'/api/schedule/bookings',f.booking());
  let p=await f.project(id);assert.deepEqual([p.status,p.included,p.charge],['approval',0,0]);assert.ok(f.sent.some(m=>m.to==='family:1'&&/aprova/.test(m.text)));
  await assert.rejects(f.call(u.bia,'/api/schedule/bookings',f.booking()),e=>e.status===409);await assert.rejects(f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{}),/responsável/);
 });
-test('início reorganiza a agenda; conclusão cobra o consumo real, emite o PIX e dá baixa sozinha',async t=>{
+test('início reorganiza a agenda; conclusão debita o consumo real dos créditos, sem PIX por pedido',async t=>{
  const f=await fixture(t),{users:u}=f;
  const a=(await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:120,filaments:[{material:'PLA',color:'Azul',grams:50}]}))).id;
  const b=(await f.call(u.bia,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',13,30).toISOString(),minutes:60,participant:'Bia'}))).id;
@@ -143,32 +150,26 @@ test('início reorganiza a agenda; conclusão cobra o consumo real, emite o PIX 
  // 120 min of the allowance were reserved; 20 extra minutes (R$ 2) plus 80 g (R$ 9,60) by real consumption.
  let p=await f.project(a);assert.deepEqual([p.used,p.charge,p.minutes,p.grams],[120,1160,140,80]);
  const ready=f.sent.filter(m=>m.to==='family:1').at(-1).text;assert.match(ready,/à retirar/);assert.match(ready,/Retire na Emersol/);assert.match(ready,/R\$\s11,60/);
- await f.schedule.tick();await f.schedule.tick();assert.equal(f.charges(),1);
- assert.equal((await f.db.all('SELECT text FROM events WHERE project_id=? AND text LIKE ?',a,'%emitida via PIX%')).length,1);
- const c=await f.db.one('SELECT * FROM billing_contracts WHERE project_id=?',a);assert.deepEqual([c.amount_cents,c.method,c.status,c.created_by],[1160,'pix_cash','pending',2]);
- const before=f.sent.length;await f.billing.handleEvent({type:'payment.paid',gatewayChargeId:'pay_1',externalReference:c.id,amountCents:1160,paidDate:'2026-11-09'});await f.billing.handleEvent({type:'payment.paid',gatewayChargeId:'pay_1',externalReference:c.id,amountCents:1160,paidDate:'2026-11-09'});
- assert.equal((await f.project(a)).paid,1);const entries=await f.db.all("SELECT * FROM cash_entries WHERE category='printing'");assert.equal(entries.length,1);assert.equal(entries[0].cents,1160);
- assert.equal((await f.db.all('SELECT text FROM events WHERE project_id=? AND text LIKE ?',a,'%recebido via PIX%')).length,1);
- const after=f.sent.slice(before);assert.equal(after.length,2);assert.ok(after.some(m=>m.to==='family:1'&&/Recebemos o pagamento/.test(m.text)));assert.ok(after.some(m=>m.to==='team'&&/Baixa e lançamento/.test(m.text)));
- await f.schedule.tick();assert.equal(f.charges(),1);
+ // Sem PIX por pedido: o valor sai dos créditos na conclusão, uma única vez.
+ await f.schedule.tick();await f.schedule.tick();assert.equal(f.charges(),0);assert.equal(p.paid,1);
+ assert.match(ready,/Debitamos R\$\s11,60 dos créditos da família\. Saldo agora: R\$\s988,40\./);
+ assert.equal((await f.db.all('SELECT * FROM billing_contracts WHERE project_id=?',a)).length,0);
+ assert.equal((await f.db.all("SELECT * FROM cash_entries WHERE category='printing'")).length,0);
+ assert.deepEqual((await f.db.all('SELECT kind,cents FROM credit_entries WHERE project_id=?',a)).map(e=>[e.kind,Number(e.cents)]),[['debit',-1160]]);
+ assert.equal((await f.credits.balance(1)).balance,98840);
  // Three days later the piece is still there: one reminder, during opening hours.
  f.advance(3*1440+60);await f.schedule.tick();await f.schedule.tick();assert.equal(f.sent.filter(m=>/continua esperando/.test(m.text)).length,1);
 });
-test('pedido já retirado não recebe lembrete e o webhook conclui o pagamento',async t=>{
+test('pedido já retirado não recebe lembrete; a peça pronta já está paga com créditos',async t=>{
  const f=await fixture(t),{users:u}=f;
  const id=(await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:180,filaments:[{material:'PLA',color:'Azul',grams:80}]}))).id;
  await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});
  f.advance(60);await f.start(id);await f.finish(id,180,80);
  await f.schedule.tick();
- const c=await f.db.one('SELECT * FROM billing_contracts WHERE project_id=?',id);
+ assert.equal((await f.project(id)).paid,1);assert.equal(f.charges(),0);
  await f.db.run("UPDATE projects SET status='picked',picked_up_at=? WHERE id=?",new Date(f.now()).toISOString(),id);
  f.advance(3*1440+60);await f.schedule.tick();await f.schedule.tick();
  assert.equal(f.sent.filter(m=>/continua esperando/.test(m.text)).length,0);
- assert.equal((await f.project(id)).status,'picked');
- await f.billing.handleEvent({type:'payment.paid',gatewayChargeId:c.gateway_charge_id,externalReference:c.id,amountCents:c.amount_cents,paidDate:'2026-11-12'});
- const done=await f.project(id);
- assert.equal(done.paid,1);assert.equal(done.status,'completed');
- assert.match((await f.db.one('SELECT text FROM events WHERE project_id=? AND text LIKE ?',id,'%Pedido concluído%')).text,/Pagamento recebido\. Pedido concluído/);
 });
 test('passar para à retirar não avisa no WhatsApp; isento não gera PIX',async t=>{
  const f=await fixture(t),{users:u}=f;
@@ -182,50 +183,26 @@ test('passar para à retirar não avisa no WhatsApp; isento não gera PIX',async
  await f.schedule.tick();await f.schedule.tick();
  assert.equal(f.charges(),0);
  assert.equal(f.sent.filter(m=>/a pagar/.test(m.text)).length,0);
- await assert.rejects(f.call(u.admin,`/api/schedule/bookings/${id}/charge`,{}),/isento/);
+ await assert.rejects(f.call(u.admin,`/api/schedule/bookings/${id}/charge`,{}),/créditos da família/);
 });
-test('cobrança sem CPF fica registrada para a equipe e pode ser reemitida',async t=>{
- const f=await fixture(t),{users:u}=f;await f.db.run("UPDATE family_automation SET document='' WHERE family_id=1");
- const {id}=await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString()}));await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});
- f.advance(60);await f.start(id);await f.finish(id,180,100);await f.schedule.tick();await f.schedule.tick();
- assert.equal(f.charges(),0);assert.match((await f.db.one('SELECT charge_error FROM print_slots WHERE project_id=?',id)).charge_error,/CPF/);assert.equal(f.sent.filter(m=>m.to==='team'&&/não consegui emitir/.test(m.text)).length,1);
- await f.db.run("UPDATE family_automation SET document='12345678909' WHERE family_id=1");const issued=await f.call(u.admin,`/api/schedule/bookings/${id}/charge`,{});assert.equal(issued.method,'pix_cash');assert.equal(issued.issued,true);assert.match((await f.db.one('SELECT text FROM events WHERE project_id=? ORDER BY id DESC LIMIT 1',id)).text,/emitida via PIX/);await f.schedule.tick();assert.equal(f.charges(),1);
+test('nenhum modo da agenda emite PIX por pedido; a reserva sai do disponível na hora',async t=>{
+ for(const chargeWhen of ['approval','validation','finish']){
+  const f=await fixture(t,{chargeWhen}),{users:u}=f;
+  const {id}=await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:120}));
+  assert.deepEqual(await f.credits.balance(1),{balance:100000,held:1200,available:98800});
+  await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});await f.schedule.tick();
+  await f.call(u.admin,`/api/schedule/bookings/${id}/update`,{filaments:[{material:'PLA',color:'Azul',grams:50}],note:'Peso corrigido.'});await f.schedule.tick();
+  assert.equal((await f.credits.balance(1)).held,600);
+  f.advance(60);await f.start(id);await f.finish(id,150,70,{notify:true});await f.schedule.tick();await f.schedule.tick();
+  // Consumo real: 30 min além das horas incluídas (R$ 3) + 70 g (R$ 8,40) = R$ 11,40, direto dos créditos.
+  assert.equal(f.charges(),0,chargeWhen);assert.equal(f.cancels(),0,chargeWhen);
+  const p=await f.project(id);assert.deepEqual([p.charge,p.paid],[1140,1],chargeWhen);
+  assert.deepEqual(await f.credits.balance(1),{balance:98860,held:0,available:98860},chargeWhen);
+  assert.match(f.sent.filter(m=>m.to==='family:1').at(-1).text,/Debitamos R\$\s11,40 dos créditos/);
+ }
 });
-test('modo pré-pago: PIX na validação, troca ao editar e diferença ao concluir',async t=>{
- const f=await fixture(t,{chargeWhen:'validation'}),{users:u}=f;
- const {id}=await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:120}));
- await f.schedule.tick();assert.equal(f.charges(),0);
- await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});await f.schedule.tick();assert.equal(f.charges(),1);
- let c=await f.db.one("SELECT * FROM billing_contracts WHERE project_id=? AND status='pending'",id);assert.equal(c.amount_cents,1200);
- await f.call(u.admin,`/api/schedule/bookings/${id}/update`,{filaments:[{material:'PLA',color:'Azul',grams:50}],note:'Peso corrigido.'});
- await f.schedule.tick();assert.equal(f.cancels(),1);await f.schedule.tick();assert.equal(f.charges(),2);
- c=await f.db.one("SELECT * FROM billing_contracts WHERE project_id=? AND status='pending'",id);assert.equal(c.amount_cents,600);
- await f.billing.handleEvent({type:'payment.paid',gatewayChargeId:'pay_2',externalReference:c.id,amountCents:600,paidDate:'2026-11-09'});assert.equal((await f.project(id)).paid,1);
- f.advance(60);await f.start(id);await f.finish(id,150,70,{notify:true});
- // Real consumption: 30 extra minutes (R$ 3) + 70 g (R$ 8,40) = R$ 11,40; R$ 6 already paid.
- let p=await f.project(id);assert.deepEqual([p.charge,p.paid],[1140,0]);assert.match(f.sent.filter(m=>m.to==='family:1').at(-1).text,/Valor a pagar: R\$\s5,40 \(já recebemos R\$\s6,00\)/);
- await f.schedule.tick();assert.equal(f.charges(),3);c=await f.db.one("SELECT * FROM billing_contracts WHERE project_id=? AND status='pending'",id);assert.equal(c.amount_cents,540);
- await f.billing.handleEvent({type:'payment.paid',gatewayChargeId:'pay_3',externalReference:c.id,amountCents:540,paidDate:'2026-11-09'});
- p=await f.project(id);assert.equal(p.paid,1);assert.deepEqual((await f.db.all("SELECT cents FROM cash_entries WHERE category='printing' ORDER BY id")).map(e=>e.cents),[600,540]);
- await f.schedule.tick();assert.equal(f.charges(),3);
-});
-
-test('link de cartão do pedido é reemitido no cartão quando o valor muda; o automático segue PIX',async t=>{
- const f=await fixture(t),{users:u}=f;
- const id=(await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:180,filaments:[{material:'PLA',color:'Azul',grams:80}]}))).id;
- await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});
- f.advance(60);await f.start(id);await f.finish(id,180,80);
- const due=(await f.project(id)).charge;
- await f.billing.create({familyId:1,projectId:id,purpose:'project',method:'card_installments',installments:4,requestKey:`order:${id}:1`,customer:{name:'Ana',email:'a@test.example',document:'12345678909',phone:'5564999991234'}},u.ana);
- assert.equal(f.charges(),1);
- await f.db.run('UPDATE projects SET charge=? WHERE id=?',due+500,id);
- await f.schedule.tick();assert.equal(f.cancels(),1);assert.equal(f.charges(),1);
- await f.schedule.tick();assert.equal(f.charges(),2);
- const c=await f.db.one("SELECT * FROM billing_contracts WHERE project_id=? AND status='pending'",id);
- assert.equal(c.method,'card_installments');assert.equal(c.installments,4);assert.equal(c.amount_cents,due+500);
-});
-test('primeira parcela não abre outra cobrança enquanto o plano do cartão não fecha',async t=>{
- const f=await fixture(t),{users:u}=f;
+test('primeira parcela não abre outra cobrança enquanto o plano do cartão não fecha (pedido antigo, sem créditos)',async t=>{
+ const f=await fixture(t,{wallet:false}),{users:u}=f;
  const id=(await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:180,filaments:[{material:'PLA',color:'Azul',grams:80}]}))).id;
  await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});
  f.advance(60);await f.start(id);await f.finish(id,180,80);
@@ -293,20 +270,4 @@ test('impressão interrompida desconta do estoque o filamento gasto, sem cobrar'
  f.advance(1);await f.db.transaction(()=>f.schedule.onFailed(p,u.admin,'de novo',20));assert.equal((await f.db.one('SELECT SUM(grams) n FROM stock_uses')).n,70);
 });
 
-test('valor abaixo do mínimo não vai ao Asaas, e uma recusa mostra o motivo do Asaas à equipe',async t=>{
- const f=await fixture(t),{users:u}=f;
- // 30 min within the allowance and 9.9 g of the test filament: R$ 1,19, below the R$ 5,00 minimum.
- const {id}=await f.call(u.ana,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',11).toISOString(),minutes:30,filaments:[{material:'PLA',color:'Azul',grams:9.9}]}));
- await f.call(u.admin,`/api/schedule/bookings/${id}/validate`,{});f.advance(60);await f.start(id);await f.finish(id,30,9.9);
- await f.schedule.tick();await f.schedule.tick();
- assert.equal(f.charges(),0);assert.equal((await f.project(id)).charge,119);
- assert.ok(f.sent.some(m=>m.to==='family:1'&&/R\$\s1,19 a pagar\. O valor é menor que o mínimo para gerar PIX automático \(R\$\s5,00\)\. Pague na retirada/.test(m.text)));
- assert.ok(f.sent.some(m=>m.to==='team'&&/abaixo do mínimo de R\$\s5,00.*Registrar pagamento/.test(m.text)));
- assert.equal((await f.db.one('SELECT charge_error FROM print_slots WHERE project_id=?',id)).charge_error,null);
- // A lower minimum sends it to the gateway; a refusal keeps the gateway's own words.
- const g=await fixture(t,{createCharge:async()=>{throw new ProviderError('O valor da cobrança deve ser maior que R$ 5,00.',502);}});
- const b=(await g.call(g.users.ana,'/api/schedule/bookings',g.booking({startsAt:at('2026-11-09',11).toISOString()}))).id;
- await g.call(g.users.admin,`/api/schedule/bookings/${b}/validate`,{});g.advance(60);await g.start(b);await g.finish(b,180,100);await g.schedule.tick();
- assert.equal((await g.db.one('SELECT charge_error FROM print_slots WHERE project_id=?',b)).charge_error,'O Asaas recusou: O valor da cobrança deve ser maior que R$ 5,00.');
- assert.ok(g.sent.some(m=>m.to==='team'&&/O Asaas recusou: O valor da cobrança deve ser maior que R\$ 5,00\./.test(m.text)));
-});
+
