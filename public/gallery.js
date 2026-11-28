@@ -3,7 +3,7 @@ const galleryLabels={pending:'Aguardando a família',published:'Na vitrine',hidd
 async function loadGallery(){state.gallery=await api('/gallery');}
 const galleryImage=(g,which)=>`/api/gallery-image/${g.id}/${which}`;
 const galleryStats=g=>[g.minutes?hours(g.minutes)+' de impressão':'',g.grams?`${Math.round(g.grams)} g${g.material?' de '+esc(g.material):''}`:''].filter(Boolean).join(' · ');
-function galleryQuota(g){const b=state.data?.balance;if(!g.minutes||!b)return '';return `<p class="field-help">${g.minutes<=b.available?`Cabe nas ${hours(b.available)} livres da sua cota.`:`Usa cerca de ${hours(g.minutes)}; sua cota tem ${hours(b.available)} livres.`}</p>`;}
+function galleryQuota(g){const b=state.data?.balance;if(!g.minutes||!b)return '';return `<p class="field-help">${`Usa cerca de ${hours(g.minutes)}, mais o filamento.${state.data?.credits?` Sua família tem ${money(state.data.credits.available)} em créditos.`:''}`}</p>`;}
 function galleryCard(g){
  const team=operatorUser(),site=g.site?siteLabel(g.site,g.url):null,photo=g.has_photo?galleryImage(g,'photo'):null,model=g.has_site_image?galleryImage(g,'site'):null,stats=galleryStats(g);
  const tags=[g.from_club?'Impressa no clube':'Escolhida pela equipe',g.minutes&&g.minutes<=60?'Rápida':''].filter(Boolean).map(t=>`<span class="gallery-tag">${t}</span>`).join('')+(g.status!=='published'?`<span class="badge">${galleryLabels[g.status]}</span>`:'');

@@ -142,7 +142,8 @@ export function quoteCostParts(p) {
 }
 export function hoursLine({included=0, extra=0, bonusMinutes=0}={}) {
   const h = m => `${Number((Number(m) / 60).toFixed(1)).toLocaleString('pt-BR')} h`;
-  const base = included > 0 ? (extra > 0 ? `Usa ${h(included)} do saldo + ${h(extra)} extras` : `Usa ${h(included)} do saldo`) : `Sem saldo: ${h(extra)} extras`;
+  // Desde 28/11/2026 todas as horas são cobradas pelo valor fixo; horas incluídas só existem como presente da equipe.
+  const base = included > 0 ? (extra > 0 ? `${h(included)} de horas de presente + ${h(extra)} cobradas` : `${h(included)} de horas de presente`) : `${h(extra)} de impressão`;
   return bonusMinutes > 0 ? `${base} · ${h(bonusMinutes)} bonificadas` : base;
 }
 export function settle(project, actualMinutes, actualGrams) {

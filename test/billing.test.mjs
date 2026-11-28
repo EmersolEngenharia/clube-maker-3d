@@ -35,10 +35,13 @@ test('rollback integral deixa reentrega limpa após falha parcial',async t=>{
 test('estorno é terminal, não reativa em evento fora de ordem e preserva financeiro',async t=>{
  const f=await fixture(t),c=await f.billing.create(f.input,f.g);await f.billing.handleEvent(f.event(c));await f.billing.handleEvent(f.event(c,{type:'payment.refunded'}));await f.billing.handleEvent(f.event(c));
  assert.equal((await f.db.one('SELECT status FROM billing_receipts')).status,'refunded');assert.ok((await f.db.one('SELECT voided_at FROM cash_entries')).voided_at);assert.equal((await f.db.one('SELECT status FROM billing_contracts')).status,'refunded');
+ // A mensalidade estornada sai dos créditos: entrou uma vez e saiu uma vez.
+ assert.deepEqual((await f.db.all('SELECT kind,cents FROM credit_entries ORDER BY id')).map(r=>[r.kind,Number(r.cents)]),[['membership',15000],['reversal',-15000]]);
 });
-test('parcelas não acrescentam uma anuidade por parcela; cada valor efetivo só entra uma vez',async t=>{
- const f=await fixture(t),c=await f.billing.create({...f.input,plan:'annual',method:'card_installments',installments:12},f.g);await f.billing.handleEvent(f.event(c,{gatewaySubscriptionId:undefined,gatewayInstallmentId:'inst_1',amountCents:12500}));const end=(await f.db.one('SELECT current_period_end FROM billing_contracts')).current_period_end;
- await f.billing.handleEvent(f.event(c,{gatewayChargeId:'pay_2',gatewaySubscriptionId:undefined,gatewayInstallmentId:'inst_1',amountCents:12500}));assert.equal((await f.db.one('SELECT current_period_end FROM billing_contracts')).current_period_end,end);assert.equal((await f.db.one('SELECT SUM(cents) total FROM cash_entries')).total,25000);
+test('anuidade encerrada; parcelas não estendem a vigência por parcela e cada valor só entra uma vez, também nos créditos',async t=>{
+ const f=await fixture(t);await assert.rejects(f.billing.create({...f.input,plan:'annual',method:'card_installments',installments:12},f.g),/anuidade foi encerrada/);
+ const c=await f.billing.create({...f.input,method:'card_installments',installments:12},f.g);await f.billing.handleEvent(f.event(c,{gatewaySubscriptionId:undefined,gatewayInstallmentId:'inst_1',amountCents:12500}));const end=(await f.db.one('SELECT current_period_end FROM billing_contracts')).current_period_end;
+ await f.billing.handleEvent(f.event(c,{gatewayChargeId:'pay_2',gatewaySubscriptionId:undefined,gatewayInstallmentId:'inst_1',amountCents:12500}));assert.equal((await f.db.one('SELECT current_period_end FROM billing_contracts')).current_period_end,end);assert.equal((await f.db.one('SELECT SUM(cents) total FROM cash_entries')).total,25000);assert.equal((await f.db.one('SELECT SUM(cents) total FROM credit_entries')).total,25000);
 });
 test('falta de credencial cria solicitação manual, aprendiz não cobra e outra família não acessa',async t=>{
  const f=await fixture(t,{service:{provider:undefined,env:{}}});await assert.rejects(f.billing.create(f.input,{...f.g,role:'learner'}),e=>e.status===403);const c=await f.billing.create(f.input,f.g);assert.equal(c.provider,'manual');assert.equal(f.creates(),0);

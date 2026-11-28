@@ -75,7 +75,7 @@ const when=d=>{const p=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZ
 const span=m=>{const h=Math.floor(m/60),r=m%60;return h?(r?`${h} h ${r} min`:`${h} h`):`${r} min`;};
 const number=id=>'#'+String(id).padStart(3,'0');
 
-export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,integer,body,json,event,env=process.env,clock=()=>new Date(),requireTerms=async()=>{}}){
+export function createSchedule({db,quota,billing,credits=null,broadcasts,config,fail,str,num,integer,body,json,event,env=process.env,clock=()=>new Date(),requireTerms=async()=>{}}){
  const one=(q,...a)=>db.one(q,...a),all=(q,...a)=>db.all(q,...a),run=(q,...a)=>db.run(q,...a);
  const stamp=()=>clock().toISOString(),origin=env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai';
  let running=false,measured=()=>null;
@@ -113,11 +113,13 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   const cfg=await config(),f=readFilaments(b,cfg),minutes=integer(b.minutes,'Tempo de impressão',1,10000),fid=project?.family_id??u.family_id;
   const bal=fid?await quota.balance(fid):{available:0},back=project&&['queued','printing'].includes(project.status)&&project.period===period()?project.included:0;
   const a=allocation(minutes,bal.available+back,cfg.extra),materialCost=Math.round(f.grams*f.rate/1000);
-  return {minutes,grams:f.grams,included:a.included,extra:a.extra,extraCost:a.extraCost,materialCost,total:a.extraCost+materialCost,available:bal.available+back,extraRate:cfg.extra};
+  const wallet=fid&&credits?await credits.balance(fid,{exclude:project?.id??null}):null,total=a.extraCost+materialCost;
+  return {minutes,grams:f.grams,included:a.included,extra:a.extra,extraCost:a.extraCost,materialCost,total,available:bal.available+back,extraRate:cfg.extra,credits:wallet?wallet.available:null,creditsAfter:wallet?wallet.available-total:null};
  }
  // Reserves the family's free minutes for a project in 'approval' and puts it in the queue.
  async function reserveNow(p){
   const b=await quota.balance(p.family_id),q=pricedQuote({minutes:p.minutes,grams:p.grams,available:b.available,extraRate:p.extra_rate,materialRate:p.material_rate,bonusMinutes:p.bonus_minutes,bonusCents:p.bonus_cents,extraItems:p.extra_items});
+  if(credits)await credits.ensure(p.family_id,q.total,{exclude:p.id});
   await quota.reserve(p.id,p.family_id,q.included);
   await run("UPDATE projects SET status='queued',included=?,period=?,approved_at=?,charge=?,updated=? WHERE id=?",q.included,period(),stamp(),q.total,stamp(),p.id);
   return {included:q.included,total:q.total};
@@ -138,14 +140,13 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
  async function tellFamily(familyId,text,by=null){try{const authorId=by??await author();if(!authorId)return;if((await broadcasts.notifyFamily({authorId,familyId,text})).queued)kick();}catch{console.error('Falha ao avisar a família sobre a agenda.');}}
  async function tellTeam(text,by=null){try{const authorId=by??await author();if(!authorId)return;if((await broadcasts.notifyTeam({authorId,text,numbers:(await settings()).teamWhatsapp})).queued)kick();}catch{console.error('Falha ao avisar a equipe sobre a agenda.');}}
  const link=id=>`${origin}/?pedido=${id}`;
- // Says what the amount is made of: hours beyond the family allowance and/or filament.
+ // Says what the amount is made of: machine hours, filament and extra items. The value comes out of the family credits.
  const costLine=p=>{
   const gifted=Number(p.bonus_minutes)>0||Number(p.bonus_cents)>0;
-  if(!(p.charge>0))return gifted?'Sem valor adicional: a equipe bonificou este orçamento.':'Cabe na cota da família, sem valor adicional previsto.';
-  const split=quoteCostParts(p),hours=split.hours,material=split.material,items=split.items;
-  const parts=[hours>0?`${money(hours)} de horas além da cota`:'',material>0?`${money(material)} de filamento`:'',items>0?`${money(items)} de itens adicionais`:''].filter(Boolean);
-  const detail=p.minutes===undefined?'':items>0?` (${parts.join(' + ')}${hours>0?'':split.gifted>0?'; horas extras bonificadas':Number(p.bonus_cents)>0&&material===0?'':'; as horas cabem na cota'})`:hours>0?` (${parts.join(' + ')})`:split.gifted>0?' (horas extras bonificadas)':' (filamento; as horas cabem na cota)';
-  return `Valor previsto: ${money(p.charge)}${detail}.${gifted?' Inclui bonificação da equipe.':''}`;
+  if(!(p.charge>0))return gifted?'Sem valor a debitar: a equipe bonificou este orçamento.':'Sem valor a debitar dos créditos.';
+  const split=quoteCostParts(p),parts=[split.hours>0?`${money(split.hours)} de horas de impressão`:'',split.material>0?`${money(split.material)} de filamento`:'',split.items>0?`${money(split.items)} de itens adicionais`:''].filter(Boolean);
+  const detail=p.minutes===undefined||!parts.length?'':` (${parts.join(' + ')}${split.gifted>0?'; horas bonificadas':''})`;
+  return `Valor previsto: ${money(p.charge)}${detail}, debitado dos créditos da família quando a peça ficar pronta.${gifted?' Inclui bonificação da equipe.':''}`;
  };
  async function applyReflow(by=null){
   const cfg=await settings(),list=await intervals(),fixed=list.filter(i=>i.block||i.status==='printing'),queued=list.filter(i=>i.id&&i.status!=='printing'),moved=reflow(cfg,fixed,queued);
@@ -183,7 +184,7 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
  async function onQuoted(p,u,q){
   const hours=m=>`${Number((m/60).toFixed(1)).toLocaleString('pt-BR')} h`;
   const listed=extraItemsText(p.extra_items);
-  await tellFamily(p.family_id,`Olá, {nome}! O orçamento do pedido ${number(p.id)} "${p.name}" está pronto. Tempo estimado: ${span(p.minutes)} (${p.minutes} min, ${p.grams} g de ${p.material}). ${q.hoursLine}. ${costLine({...p,charge:q.total,included:q.included})}${Number(p.custom_rates)?` Valores deste pedido: hora ${money(p.extra_rate)} e filamento ${money(p.material_rate)}/kg.`:''}${listed?` Itens adicionais: ${listed}.`:''} Proposta: ${p.quote_note}\nAo aprovar${q.total>0?', o PIX é gerado e':''} o pedido entra na fila de impressão. Confira e aprove: ${link(p.id)}`,u?.id);
+  await tellFamily(p.family_id,`Olá, {nome}! O orçamento do pedido ${number(p.id)} "${p.name}" está pronto. Tempo estimado: ${span(p.minutes)} (${p.minutes} min, ${p.grams} g de ${p.material}). ${q.hoursLine}. ${costLine({...p,charge:q.total,included:q.included})}${Number(p.custom_rates)?` Valores deste pedido: hora ${money(p.extra_rate)} e filamento ${money(p.material_rate)}/kg.`:''}${listed?` Itens adicionais: ${listed}.`:''} Proposta: ${p.quote_note}\nAo aprovar, ${q.total>0?`o valor fica reservado nos créditos da família${q.credits!=null?` (disponível agora: ${money(Math.max(0,q.credits))})`:''} e`:''} o pedido entra na fila de impressão. Confira e aprove: ${link(p.id)}`,u?.id);
  }
  async function beforeStart(p){
   const s=await slotOf(p.id);if(!s)return;
@@ -205,12 +206,13 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
  async function onFinished(p,u,options={}){
   const s=await slotOf(p.id);if(!s)return;const cfg=await settings(),done=await one('SELECT * FROM projects WHERE id=?',p.id),got=await received(p.id);
   await run('UPDATE print_slots SET ends_at=?,updated=? WHERE project_id=?',new Date(Math.max(clock().getTime(),Date.parse(s.starts_at)+MIN)).toISOString(),stamp(),p.id);
-  if(got>0&&!Number(done.exempt))await run('UPDATE projects SET paid=? WHERE id=?',got>=done.charge?1:0,p.id);
+  if(got>0&&!Number(done.exempt)&&got>=done.charge)await run('UPDATE projects SET paid=1 WHERE id=?',p.id);
   // The stage change itself does not message anyone. WhatsApp goes out only when the team opts in.
   if(options.notify===true){
-   const due=Math.max(0,done.charge-got),pay=Number(done.exempt)?'Isento / bonificado: não há cobrança.':due>0?`Valor a pagar: ${money(due)}${got?` (já recebemos ${money(got)})`:''}. O link do PIX chega em seguida.`:done.charge>0?'Está tudo pago. Obrigado!':'Não há valor adicional a pagar.';
+   const wallet=credits?await credits.balance(p.family_id):null,debit=Math.max(0,done.charge-got);
+   const pay=Number(done.exempt)?'Isento / bonificado: nada foi debitado dos créditos.':debit>0?`Debitamos ${money(debit)} dos créditos da família.${wallet?` Saldo agora: ${money(wallet.balance)}.`:''}${wallet&&wallet.balance<0?' Adicione créditos pelo portal para cobrir a diferença.':''}`:done.charge>0?'Este pedido já estava pago.':'Não houve valor a debitar.';
    await tellFamily(p.family_id,`Olá, {nome}! A peça do pedido ${number(p.id)} "${p.name}" está à retirar. 🎉\nRetire na ${cfg.pickupPlace}, de ${cfg.open} às ${cfg.close}.\nConsumo real: ${span(done.actual_minutes)} de impressão e ${done.actual_grams} g de filamento.\n${pay}\nDetalhes: ${link(p.id)}`,u.id);
-   if(got>done.charge)await tellTeam(`Clube Maker 3D: o pedido ${number(p.id)} "${p.name}" terminou custando ${money(done.charge)}, mas a família já pagou ${money(got)}. Combine a devolução de ${money(got-done.charge)}.`,u.id);
+   if(got>done.charge)await tellTeam(`Clube Maker 3D: o pedido ${number(p.id)} "${p.name}" terminou custando ${money(done.charge)}, mas a família já pagou ${money(got)}. Lance a diferença de ${money(got-done.charge)} como créditos da família.`,u.id);
   }
   await consumeStock(done,s,u,cfg,'done');
  }
@@ -243,11 +245,11 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   await run('DELETE FROM print_slots WHERE project_id=?',p.id);
   if(canOperate(u))await tellFamily(p.family_id,`Olá, {nome}! ${text} Veja os detalhes no portal: ${link(p.id)}`,u.id);
   else await tellTeam(`Clube Maker 3D: a família cancelou o pedido ${number(p.id)} "${p.name}" (${when(s.starts_at)}). O horário voltou a ficar livre.`,u.id);
-  if(got>0)await tellTeam(`Clube Maker 3D: o pedido ${number(p.id)} "${p.name}" foi encerrado com ${money(got)} já recebidos. Combine a devolução com a família.`,u.id);
+  if(got>0)await tellTeam(`Clube Maker 3D: o pedido ${number(p.id)} "${p.name}" foi encerrado com ${money(got)} já recebidos. Lance esse valor como créditos da família.`,u.id);
  }
  // A failed print still spent filament: what the team weighed leaves the stock before the slot is released.
- const onFailed=async(p,u,reason,grams=0)=>{if(grams>0)await consumeStock({...p,actual_grams:grams},await slotOf(p.id),u,await settings(),'fail-'+clock().getTime());return release(p,u,`A impressão do pedido ${number(p.id)} "${p.name}" foi interrompida: ${reason}. Não haverá cobrança e as horas voltaram para a cota. A equipe vai preparar uma nova tentativa.`)};
- const onCancelled=(p,u)=>release(p,u,`O pedido ${number(p.id)} "${p.name}" foi cancelado pela equipe, sem cobrança. As horas reservadas voltaram para a cota.`);
+ const onFailed=async(p,u,reason,grams=0)=>{if(grams>0)await consumeStock({...p,actual_grams:grams},await slotOf(p.id),u,await settings(),'fail-'+clock().getTime());return release(p,u,`A impressão do pedido ${number(p.id)} "${p.name}" foi interrompida: ${reason}. Nada foi debitado dos créditos. A equipe vai preparar uma nova tentativa.`)};
+ const onCancelled=(p,u)=>release(p,u,`O pedido ${number(p.id)} "${p.name}" foi cancelado pela equipe. Nada foi debitado e o valor reservado voltou para os créditos da família.`);
  // ---- views ----
  const detail=(r,u)=>({id:r.project_id,start:r.starts_at,end:r.ends_at,name:r.name,participant:r.participant,...(isTeam(u)?{family:r.family_name}:{}),status:r.status,validated:Boolean(r.validated_at),selfService:Boolean(r.self_service),minutes:r.minutes,grams:r.grams,material:r.material,quantity:r.quantity,filaments:JSON.parse(r.filaments||'[]').map(({rate,...f})=>f),estMinutes:r.est_minutes,estGrams:r.est_grams,included:r.included,charge:r.charge,paid:Boolean(r.paid),chargeError:isTeam(u)?r.charge_error:null,own:r.family_id===u.family_id});
  const slotSQL='SELECT s.*,p.family_id,p.name,p.participant,p.status,p.minutes,p.grams,p.material,p.quantity,p.included,p.charge,p.paid,f.name family_name FROM print_slots s JOIN projects p ON p.id=s.project_id JOIN families f ON f.id=p.family_id';
@@ -284,11 +286,11 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   await run('INSERT INTO print_slots(project_id,starts_at,ends_at,created_by,self_service,filaments,est_minutes,est_grams,created,updated) VALUES(?,?,?,?,1,?,?,?,?,?)',id,start.toISOString(),new Date(start.getTime()+minutes*MIN).toISOString(),u.id,JSON.stringify(f.rows),minutes,f.grams,stamp(),stamp());
   const p=await one('SELECT * FROM projects WHERE id=?',id),summary=`${number(id)} "${name}" para ${when(start)} (${span(minutes)}, ${f.grams} g de ${f.material})`;
   if(guardianLike(u)){
-   const q=await reserveNow(p);await event(id,`Agendamento registrado para ${when(start)}. ${q.included} minutos reservados da cota; valor previsto ${money(q.total)}. Aguardando a validação da equipe.`);
+   const q=await reserveNow(p);await event(id,`Agendamento registrado para ${when(start)}. Valor previsto ${money(q.total)}, reservado dos créditos da família. Aguardando a validação da equipe.`);
    await tellTeam(`Clube Maker 3D: novo agendamento ${summary}, de ${u.name}. Valide no portal: ${link(id)}`,u.id);
   }else{
    await event(id,`Agendamento registrado por ${u.name} para ${when(start)}. Aguardando a aprovação do responsável.`);
-   await tellFamily(u.family_id,`Olá, {nome}! ${u.name} agendou a impressão ${summary}. O horário fica reservado enquanto você confere e aprova o valor no portal: ${link(id)}`,null);
+   await tellFamily(u.family_id,`Olá, {nome}! ${u.name} agendou a impressão ${summary}. O horário fica reservado enquanto você confere e aprova o valor, que sai dos créditos da família: ${link(id)}`,null);
   }
   return {id};
  }
@@ -306,7 +308,7 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   if(p.status==='queued'&&u.role==='learner'){
    // A learner cannot change an approved cost: the booking goes back to the guardian.
    await run('DELETE FROM benefit_allocations WHERE project_id=?',id);await run("UPDATE projects SET status='approval',included=0,charge=0,minutes=?,grams=?,material_rate=?,material=?,updated=? WHERE id=?",minutes,grams,rate,material,stamp(),id);status='approval';
-  }else if(p.status==='queued')charge=(await requote(p,minutes,grams,rate,material)).charge;
+  }else if(p.status==='queued'){charge=(await requote(p,minutes,grams,rate,material)).charge;if(!team&&credits&&charge>p.charge)await credits.ensure(p.family_id,charge,{exclude:id});}
   else await run('UPDATE projects SET minutes=?,grams=?,material_rate=?,material=?,updated=? WHERE id=?',minutes,grams,rate,material,stamp(),id);
   if(f)await run('UPDATE projects SET color=? WHERE id=?',f.color,id);
   const changes=[movedTime?`horário: ${when(s.starts_at)} → ${when(start)}`:'',minutes!==p.minutes?`tempo: ${span(p.minutes)} → ${span(minutes)}`:'',grams!==p.grams?`filamento: ${p.grams} g → ${grams} g`:'',status==='queued'&&charge!==p.charge?`valor previsto: ${money(p.charge)} → ${money(charge)}`:''].filter(Boolean);
@@ -365,7 +367,8 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   await db.transaction(async()=>{await run('UPDATE print_slots SET charged_cents=?,charge_error=NULL,updated=? WHERE project_id=?',p.charge,stamp(),p.id);await event(p.id,chargeHistory({cents:created.amountCents,method:created.method,installments:created.installments,whatsapp:created.whatsapp}));});
   return chargeView(created,{whatsapp:created.whatsapp});
  }
- async function retryCharge(u,id){if(!canOperate(u)&&!isAdmin(u))fail('Acesso operacional necessário.',403);const {p}=await own(id,u),got=await received(id);if(Number(p.exempt))fail('Pedido isento / bonificado não gera cobrança.');if(p.paid||p.charge<=got)fail('Este pedido não tem valor em aberto.');await run('UPDATE print_slots SET charge_error=NULL,charged_cents=?,updated=? WHERE project_id=?',got,stamp(),id);const fresh=await one('SELECT p.*,s.charged_cents,s.validated_at FROM projects p JOIN print_slots s ON s.project_id=p.id WHERE p.id=?',id),result=await issueOne(fresh,await settings());if(result?.error)return {issued:false,error:result.error,amountCents:Number(p.charge)||0,method:'pix_cash',installments:1,checkoutUrl:null,whatsapp:false,status:'needs_review'};if(result?.replaced)return {issued:false,error:'A cobrança anterior, de outro valor, foi cancelada. Emita de novo para gerar o link atualizado.'};if(!result?.issued)return {issued:false,error:'Não foi possível emitir a cobrança agora.'};return result;}
+ // Desde 28/11/2026 os pedidos saem dos créditos da família. A rota fica só para responder às telas antigas.
+ async function retryCharge(u,id){if(!canOperate(u)&&!isAdmin(u))fail('Acesso operacional necessário.',403);if(credits)fail('Os pedidos são pagos com os créditos da família; não há PIX por pedido.',409);const {p}=await own(id,u),got=await received(id);if(Number(p.exempt))fail('Pedido isento / bonificado não gera cobrança.');if(p.paid||p.charge<=got)fail('Este pedido não tem valor em aberto.');await run('UPDATE print_slots SET charge_error=NULL,charged_cents=?,updated=? WHERE project_id=?',got,stamp(),id);const fresh=await one('SELECT p.*,s.charged_cents,s.validated_at FROM projects p JOIN print_slots s ON s.project_id=p.id WHERE p.id=?',id),result=await issueOne(fresh,await settings());if(result?.error)return {issued:false,error:result.error,amountCents:Number(p.charge)||0,method:'pix_cash',installments:1,checkoutUrl:null,whatsapp:false,status:'needs_review'};if(result?.replaced)return {issued:false,error:'A cobrança anterior, de outro valor, foi cancelada. Emita de novo para gerar o link atualizado.'};if(!result?.issued)return {issued:false,error:'Não foi possível emitir a cobrança agora.'};return result;}
  async function route(req,res,path,method,u){
   if(!path.startsWith('/api/schedule'))return false;
   const url=new URL(req.url,'http://localhost');
@@ -419,14 +422,15 @@ export function createSchedule({db,quota,billing,broadcasts,config,fail,str,num,
   const rows=await db.withRequest(()=>all("SELECT p.id,p.name,p.family_id FROM print_slots s JOIN projects p ON p.id=s.project_id WHERE p.status='ready' AND s.pickup_reminded_at IS NULL AND p.updated<?",new Date(clock().getTime()-cfg.pickupDays*1440*MIN).toISOString()));
   for(const p of rows)await db.transaction(async()=>{await run('UPDATE print_slots SET pickup_reminded_at=? WHERE project_id=?',stamp(),p.id);await tellFamily(p.family_id,`Olá, {nome}! A peça do pedido ${number(p.id)} "${p.name}" continua esperando por você na ${cfg.pickupPlace}. Passe para retirar de ${cfg.open} às ${cfg.close}.`);});
  }
- async function tick(){if(running)return;running=true;try{for(const job of [overruns,charges,reminders]){try{await job();}catch{console.error('Falha no ciclo da agenda.');}}}finally{running=false;}}
+ async function tick(){if(running)return;running=true;try{for(const job of [overruns,reminders]){try{await job();}catch{console.error('Falha no ciclo da agenda.');}}}finally{running=false;}}
  // Payment confirmed by the gateway (or registered by hand in Cobranças): tell the family and the team.
  async function onPaid(e){
   const c=await db.withRequest(()=>one('SELECT b.*,f.name family_name,p.name project_name FROM billing_contracts b JOIN families f ON f.id=b.family_id LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?',e.externalReference));if(!c)return;
-  const what=c.project_id?`do pedido ${number(c.project_id)} "${c.project_name}"`:(c.plan==='annual'?'da anuidade':'da mensalidade');
+  const what=c.project_id?`do pedido ${number(c.project_id)} "${c.project_name}"`:c.purpose==='credit'?'dos créditos':(c.plan==='annual'?'da anuidade':'da mensalidade');
   await db.transaction(async()=>{
    if(c.project_id){await event(c.project_id,chargeHistory({cents:e.amountCents,method:c.method,installments:c.installments,paid:true}));const fresh=await one('SELECT * FROM projects WHERE id=?',c.project_id);if(fresh?.status==='picked'&&(Number(fresh.paid)||Number(fresh.exempt))){await run("UPDATE projects SET status='completed',updated=? WHERE id=?",stamp(),fresh.id);await event(fresh.id,'Pagamento recebido. Pedido concluído.');}}
-   await tellFamily(c.family_id,`Olá, {nome}! Recebemos o pagamento ${what}: ${money(e.amountCents)}. Obrigado! 💚\nEquipe Clube Maker 3D`);
+   const wallet=!c.project_id&&credits?await credits.balance(c.family_id):null;
+   await tellFamily(c.family_id,`Olá, {nome}! Recebemos o pagamento ${what}: ${money(e.amountCents)}.${wallet?` O valor entrou nos créditos da família, que agora tem ${money(wallet.balance)} para imprimir. Créditos não vencem.`:''} Obrigado! 💚\nEquipe Clube Maker 3D`);
    await tellTeam(`Clube Maker 3D: pagamento recebido de ${c.family_name}, ${what}: ${money(e.amountCents)}. Baixa e lançamento no caixa feitos automaticamente.`);
   });
  }
