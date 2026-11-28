@@ -23,11 +23,11 @@ test('a proposta e a bonificação aparecem no pedido e na aprovação',()=>{
  assert.match(app,/Bonificar horas/);
  assert.match(app,/Bonificar valor/);
  assert.match(app,/hours-line/);
- assert.match(app,/Sem saldo: \$\{h\(extra\)\} extras/);
- assert.match(app,/Usa \$\{h\(included\)\} do saldo \+ \$\{h\(extra\)\} extras/);
+ assert.match(app,/\$\{h\(extra\)\} de impressão/);
+ assert.match(app,/\$\{h\(included\)\} de horas de presente \+ \$\{h\(extra\)\} cobradas/);
  assert.match(app,/min · \$\{hours\(p\.minutes\)\}/);
  assert.match(app,/extraCostBefore/);
- const quote={included:0,extra:60,extraCost:600,extraCostBefore:1200,bonusMinutes:60,hourBonusValue:600,bonusCents:0,materialCost:120,total:720,hoursLine:'Sem saldo: 1 h extras · 1 h bonificadas'};
+ const quote={included:0,extra:60,extraCost:600,extraCostBefore:1200,bonusMinutes:60,hourBonusValue:600,bonusCents:0,materialCost:120,total:720,hoursLine:'1 h de impressão · 1 h bonificadas'};
  const base={minutes:120,grams:10,included:0,charge:0,extra_rate:600,material_rate:12000,bonus_minutes:60,bonus_cents:0,quote};
  for(const status of ['approval','question','review','failed']){
   const view=ui.quoteView({...base,status});
@@ -48,18 +48,18 @@ test('orçamento grava a proposta e a bonificação para a equipe e a família',
  function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),'Cookie':cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};}
  const admin=client(),guardian=client(),learner=client(),other=client();
  await admin('/setup',{name:'Equipe',email:'admin@quote.test',password:pass});
- const family=await admin('/families',{name:'Família Quote',plan:'monthly'});
+ const family=await admin('/families',{name:'Família Quote',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:family.id,cents:100000,reason:'Créditos de teste'});
  async function register(c,role,email,fid=family.id){const inv=await admin('/invites',{familyId:fid,role});await c('/register',{token:inv.token,name:email,email,password:pass});}
  await register(guardian,'guardian','guardiao@quote.test');
  await register(learner,'learner','aprendiz@quote.test');
- const otherFamily=await admin('/families',{name:'Outra',plan:'monthly'});
+ const otherFamily=await admin('/families',{name:'Outra',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:otherFamily.id,cents:100000,reason:'Créditos de teste'});
  await register(other,'guardian','outra@quote.test',otherFamily.id);
  await admin(`/families/${family.id}/edit`,{name:'Família Quote',plan:'monthly',allowance:0});
  const idea={name:'Polvos',description:'Chaveiro',participant:'Ana',kind:'idea',size:'Como no modelo original',color:'Quero ajuda',quantity:5};
  const project=await guardian('/projects',idea);
  await guardian(`/projects/${project.id}/submit`,{});
  const preview=await admin(`/projects/${project.id}/quotepreview`,{minutes:138,grams:68,material:'PLA',bonusMinutes:60,bonusCents:0});
- assert.equal(preview.hoursLine,'Sem saldo: 1,3 h extras · 1 h bonificadas');
+ assert.equal(preview.hoursLine,'1,3 h de impressão · 1 h bonificadas');
  assert.equal(preview.total,preview.extraCost+preview.materialCost);
  assert.ok(preview.total>=0);
  await admin(`/projects/${project.id}/quote`,{minutes:138,grams:68,material:'PLA',note:'',bonusMinutes:60},400);
@@ -69,7 +69,7 @@ test('orçamento grava a proposta e a bonificação para a equipe e a família',
  assert.equal(seen.quote_note,'Foram em duas placas');
  assert.equal(seen.minutes,138);assert.equal(seen.grams,68);assert.equal(seen.material,'PLA');
  assert.equal(seen.bonus_minutes,60);assert.equal(seen.bonus_cents,100000);assert.equal(seen.exempt,0);
- assert.equal(seen.quote.total,0);assert.equal(seen.quote.hoursLine,'Sem saldo: 1,3 h extras · 1 h bonificadas');
+ assert.equal(seen.quote.total,0);assert.equal(seen.quote.hoursLine,'1,3 h de impressão · 1 h bonificadas');
  assert.equal(seen.status,'approval');
  const team=await admin(`/projects/${project.id}`);
  assert.equal(team.quote_note,seen.quote_note);assert.equal(team.quote.hoursLine,seen.quote.hoursLine);
@@ -81,7 +81,7 @@ test('orçamento grava a proposta e a bonificação para a equipe e a família',
  const again=await guardian(`/projects/${project.id}`);
  assert.equal(again.quote_note,'Uma placa só, cor azul.');
  assert.equal(again.bonus_minutes,0);assert.equal(again.bonus_cents,0);
- assert.match(again.quote.hoursLine,/Sem saldo: 1,5 h extras/);
+ assert.match(again.quote.hoursLine,/1,5 h de impressão/);
  assert.equal(again.quote.total,again.quote.extraCost+again.quote.materialCost);
  await guardian(`/projects/${project.id}/approve`,{total:again.quote.total,included:again.quote.included});
  const queued=await guardian(`/projects/${project.id}`);

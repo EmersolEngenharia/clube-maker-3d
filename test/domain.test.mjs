@@ -8,15 +8,15 @@ test('reservas ficam no mês de origem e falhas/cancelamentos não consomem sald
 test('bonificação abate horas a cobrar e o valor, sem deixar o total negativo',()=>{
  const none=pricedQuote({minutes:138,grams:68,available:0,extraRate:400,materialRate:24000});
  assert.equal(none.included,0);assert.equal(none.extra,138);assert.equal(none.extraCost,920);assert.equal(none.materialCost,1632);assert.equal(none.total,2552);
- assert.equal(hoursLine(none),'Sem saldo: 2,3 h extras');
+ assert.equal(hoursLine(none),'2,3 h de impressão');
  const hours=pricedQuote({minutes:138,grams:68,available:0,extraRate:400,materialRate:24000,bonusMinutes:60});
  assert.equal(hours.extra,78);assert.equal(hours.bonusMinutes,60);assert.equal(hours.extraCost,520);assert.equal(hours.total,2152);
- assert.equal(hoursLine(hours),'Sem saldo: 1,3 h extras · 1 h bonificadas');
+ assert.equal(hoursLine(hours),'1,3 h de impressão · 1 h bonificadas');
  const both=pricedQuote({minutes:138,grams:68,available:90,extraRate:400,materialRate:24000,bonusMinutes:60,bonusCents:100000});
  assert.equal(both.included,90);assert.equal(both.extra,0);assert.equal(both.total,0);assert.equal(both.bonusCents,1632);
- assert.equal(hoursLine(both),'Usa 1,5 h do saldo · 0,8 h bonificadas');
+ assert.equal(hoursLine(both),'1,5 h de horas de presente · 0,8 h bonificadas');
  const mixed=pricedQuote({minutes:180,grams:0,available:90,extraRate:600,materialRate:0,bonusMinutes:30});
- assert.equal(mixed.included,90);assert.equal(mixed.extra,60);assert.equal(hoursLine(mixed),'Usa 1,5 h do saldo + 1 h extras · 0,5 h bonificadas');
+ assert.equal(mixed.included,90);assert.equal(mixed.extra,60);assert.equal(hoursLine(mixed),'1,5 h de horas de presente + 1 h cobradas · 0,5 h bonificadas');
  const capped=chargeWithBonus({extraMinutes:30,extraRate:600,materialCost:100,bonusMinutes:999,bonusCents:99999});
  assert.equal(capped.total,0);assert.equal(capped.bonusMinutes,30);
  const p={minutes:120,included:90,grams:100,extra_rate:600,material_rate:12000,bonus_minutes:30,bonus_cents:200};

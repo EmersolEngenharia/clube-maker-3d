@@ -30,7 +30,7 @@ test('caixa, estoque, benefícios, convites e permissões de cada função',asyn
  function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();if(Array.isArray(status))assert.ok(status.includes(r.status),path+': '+JSON.stringify(value));else assert.equal(r.status,status,path+': '+JSON.stringify(value));return {...value,responseStatus:r.status};};}
  const admin=client(),g=client(),other=client(),kid=client(),op=client(),fin=client(),delegated=client();
  await admin('/setup',{name:'Admin',email:'admin@test.example',password:pass});
- const f=await admin('/families',{name:'Família Um',plan:'monthly'}),f2=await admin('/families',{name:'Família Dois',plan:'annual'});
+ const f=await admin('/families',{name:'Família Um',plan:'monthly'}),f2=await admin('/families',{name:'Família Dois',plan:'monthly'});await admin('/families',{name:'Família Anual',plan:'annual'},400);await admin('/billing/credits/adjust',{familyId:f.id,cents:100000,reason:'Créditos de teste'});
  for(const [c,email,role,fid]of[[g,'g@test.example','guardian',f.id],[other,'other@test.example','guardian',f2.id],[kid,'kid@test.example','learner',f.id]]){const i=await admin('/invites',{familyId:fid,role});await c('/register',{token:i.token,name:email,email,password:pass});}
  async function staff(c,email,accessRole){const i=await admin('/staff-invites',{email,accessRole});await c('/staff-register',{token:i.token,name:email,email,password:pass});await c('/staff-register',{token:i.token,name:email,email,password:pass},400);return (await c('/session')).user;}
  const operator=await staff(op,'op@test.example','operator'),finance=await staff(fin,'fin@test.example','finance'),delegate=await staff(delegated,'delegate@test.example','admin');
@@ -75,22 +75,20 @@ test('caixa, estoque, benefícios, convites e permissões de cada função',asyn
   await fin(`/projects/${p.id}/quote`,{minutes:60,grams:100,material:'PLA',note:'Negado'},403);
   await op(`/projects/${p.id}/quote`,{minutes:60,grams:100,material:'PLA',note:'Conferido'});
   const q=(await g(`/projects/${p.id}`)).quote;await g(`/projects/${p.id}/approve`,{total:q.total,included:q.included});await op(`/projects/${p.id}/start`,{checked:true});await op(`/projects/${p.id}/finish`,{minutes:60,grams:100});
-  await op(`/projects/${p.id}/paid`,{},403);await fin(`/projects/${p.id}/paid`,{});await fin(`/projects/${p.id}/paid`,{},409);
-  const own=await g('/finance'+range+'&scope=family');assert.equal(own.totals.expenses,13200);assert.equal(own.entries.filter(e=>e.category==='printing').length,1);
-  const cash=await admin('/finance'+range);assert.equal(cash.totals.income,13200);assert.equal(cash.totals.closing,98200);
+  // A impressão sai dos créditos da família (a mensalidade recebida virou crédito): não há recebimento avulso no caixa.
+  const printed=await g(`/projects/${p.id}`);assert.equal(printed.paid,1);
+  await op(`/projects/${p.id}/paid`,{},403);await fin(`/projects/${p.id}/paid`,{},409);
+  const own=await g('/finance'+range+'&scope=family');assert.equal(own.totals.expenses,12000);assert.equal(own.entries.filter(e=>e.category==='printing').length,0);
+  const cash=await admin('/finance'+range);assert.equal(cash.totals.income,12000);assert.equal(cash.totals.closing,97000);
   assert.equal((await other('/finance'+range+'&scope=family')).entries.length,0);
-  const receipt=cash.entries.find(e=>e.source_key==='project:'+p.id);
-  await fin(`/finance/entries/${receipt.id}/void`,{reason:'Correção do recebimento'});
-  assert.equal((await g('/finance'+range+'&scope=family')).totals.expenses,12000);
-  await fin(`/projects/${p.id}/paid`,{});
-  const restored=await g('/finance'+range+'&scope=family');assert.equal(restored.totals.expenses,13200);assert.equal(restored.entries.filter(e=>e.category==='printing'&&e.voided_at).length,1);
+  const wallet=await g('/billing/credits');assert.equal(wallet.entries.find(e=>e.kind==='debit').cents,-printed.charge);assert.equal(wallet.entries.filter(e=>e.kind==='membership').reduce((n,e)=>n+e.cents,0),12000);
 
  });
  await t.test('vendas, despesas privadas, resultado, filtros e estorno',async()=>{
   const sale={scope:'family',kind:'income',category:'sales',description:'Venda de chaveiros',cents:30000,entryDate:today,requestKey:randomUUID()};
   const entry=await g('/finance/entries',sale);await g('/finance/entries',sale);
   await g('/finance/entries',{scope:'family',kind:'expense',category:'shipping',description:'Entrega',cents:2000,entryDate:today,requestKey:randomUUID()});
-  const own=await g('/finance'+range+'&scope=family');assert.equal(own.totals.income,30000);assert.equal(own.totals.expenses,15200);assert.equal(own.totals.result,14800);
+  const own=await g('/finance'+range+'&scope=family');assert.equal(own.totals.income,30000);assert.equal(own.totals.expenses,14000);assert.equal(own.totals.result,16000);
   assert.ok(!(await admin('/finance'+range)).entries.some(e=>e.description==='Venda de chaveiros'));
   await admin('/finance'+range+'&scope=family',undefined,403);assert.equal((await kid('/finance'+range+'&scope=family')).scope,'family');
   await other(`/finance/entries/${entry.id}/void`,{reason:'Outro'},403);await admin(`/finance/entries/${entry.id}/void`,{reason:'Outro'},403);
@@ -110,6 +108,7 @@ test('caixa, estoque, benefícios, convites e permissões de cada função',asyn
  });
  await t.test('aprovações concorrentes reservam bônus uma só vez; falha libera e consumo menor devolve saldo',async()=>{
   await admin(`/families/${f.id}/edit`,{name:'Família Um',plan:'monthly',allowance:60});
+  await admin(`/families/${f.id}/edit`,{name:'Família Um',plan:'monthly',allowance:0});
   await fin('/benefits',{familyId:f.id,kind:'hours',value:120,reason:'Imprimir mais',expiresOn:'2099-12-31'});
   const ps=[];
   for(let n=0;n<2;n++){
@@ -162,7 +161,7 @@ test('caixa, estoque, benefícios, convites e permissões de cada função',asyn
   const guardianEntry=await g('/finance/entries',{scope:'family',kind:'expense',category:'supplies',description:'Cola da família',cents:700,entryDate:today,requestKey:randomUUID()});
   await kid('/finance/entries/'+guardianEntry.id,{kind:'expense',category:'supplies',description:'Não',cents:100,entryDate:today},403);
   await kid('/finance/entries/'+guardianEntry.id+'/delete',{confirm:true},403);
-  const printing=(await g('/finance'+range+'&scope=family')).entries.find(e=>e.category==='printing'&&!e.voided_at);
+  const printing=(await g('/finance'+range+'&scope=family')).entries.find(e=>e.category==='membership'&&!e.voided_at);
   assert.ok(printing);assert.equal(printing.canEdit,false);assert.equal(printing.canDelete,false);assert.match(printing.lockReason,/impressão|clube/i);
   await g('/finance/entries/'+printing.id,{kind:'expense',category:'supplies',description:'Não',cents:100,entryDate:today},403);
   await g('/finance/entries/'+printing.id+'/delete',{confirm:true},403);
@@ -184,6 +183,8 @@ test('caixa, estoque, benefícios, convites e permissões de cada função',asyn
   const audit=(await admin('/team')).audit;
   assert.ok(audit.some(a=>a.action==='finance.entry.update'&&String(a.target)===String(created.id)));
   assert.ok(audit.some(a=>a.action==='finance.entry.delete'&&String(a.target).startsWith(guardianEntry.id+' · ')));
+  // Créditos comprados por PIX aparecem no financeiro da família como custo de impressão.
+  {const topup=await g('/billing/credits/pix',{amountCents:3000});await admin(`/billing/charges/${topup.id}/manual`,{});}
   const dash=await g('/finance?scope=family&from='+today.slice(0,7)+'-01&to='+monthEnd(today.slice(0,7)));
   assert.ok(dash.series.length>=6&&dash.series.length<=12);assert.ok(dash.series.some(s=>s.month===today.slice(0,7)));
   assert.equal(typeof dash.totals.pieceCost,'number');assert.ok(dash.totals.pieceCost>0);

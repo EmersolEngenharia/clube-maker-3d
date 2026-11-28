@@ -49,9 +49,8 @@ test('WhatsApp do pedido usa o link e a forma escolhida',async t=>{
  const card=f.sent.find(s=>s.text.includes('Vaso'));
  assert.ok(card);assert.match(card.text,/Pague no cartão em 3x sem juros com segurança pelo Asaas: https:\/\/www\.asaas\.com\/i\/first/);assert.match(card.text,/Assim que o pagamento cair/);
 });
-test('anual é uma compra parcelada, sem renovar automaticamente; especial não cobra',async t=>{
- const f=await fixture(t,{annual:true});await f.automation.tick();assert.equal(f.created[0].method,'card_installments');assert.equal(f.created[0].installments,12);assert.equal(f.sent.length,1);
- await f.db.transaction(()=>f.db.run("UPDATE billing_contracts SET status='active',current_period_end='2027-10-31'"));f.invoices[0].status='CONFIRMED';f.at('2027-11-01T12:00:00Z');await f.automation.tick();assert.equal((await f.db.one('SELECT state FROM family_automation')).state,'renewal');assert.equal(f.created.length,1);assert.equal(f.sent.filter(s=>s.text.includes('Escolha novamente')).length,1);
+test('família que estava no anual passa para a mensalidade em PIX, que vira créditos',async t=>{
+ const f=await fixture(t,{annual:true});await f.automation.tick();assert.equal(f.created.length,1);assert.equal(f.created[0].method,'pix_recurring');assert.equal(f.created[0].amountCents,15000);assert.equal(f.created[0].cycle,'MONTHLY');assert.equal(f.sent.length,1);assert.match(f.sent[0].text,/Mensalidade do Clube Maker 3D: R\$\s150,00\. O valor vira créditos para imprimir/);
 });
 test('condição especial e dados faltantes impedem emissão; controles só do principal ou financeiro',async t=>{
  const f=await fixture(t);await f.automation.save(f.admin,{familyId:1,specialCondition:true});await f.automation.tick();assert.equal(f.created.length,0);assert.equal(f.sent.length,0);await assert.rejects(f.automation.save({id:3,role:'guardian',family_id:1},{familyId:1,billingEnabled:false}),e=>e.status===403);await assert.rejects(f.automation.overview({id:5,role:'learner',family_id:1}),e=>e.status===403);

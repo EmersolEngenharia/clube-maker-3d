@@ -3,6 +3,7 @@ import {AsaasProvider} from './asaas.mjs';
 import {ManualProvider,methods,recurring,ProviderError} from './provider.mjs';
 import {isAdmin,canFinance,canOperate} from '../permissions.mjs';
 import {localDate} from '../quota.mjs';
+import {addCredit} from '../credits.mjs';
 const now=()=>new Date().toISOString();
 // A card plan stays open after the first installment: the contract is active, but later parcels still cover the same charge.
 export const outstandingInstallments="(method='card_installments' AND installments>1 AND status='active' AND amount_cents>(SELECT COALESCE(SUM(amount_cents),0) FROM billing_receipts WHERE contract_id=billing_contracts.id AND status='paid'))";
@@ -33,18 +34,19 @@ export function createBilling({db,fail,str,integer,config,env=process.env,provid
    need(canFinance(u)||u.role==='guardian'||projectStaff);const fid=integer(b.familyId||u.family_id,'Família',1,2147483647);need(actor(u,fid)||projectStaff);const f=await db.one('SELECT * FROM families WHERE id=?',fid);if(!f)fail('Família não encontrada.',404);
    const key=str(b.requestKey,'Identificação da cobrança',100),existing=await db.one('SELECT * FROM billing_contracts WHERE request_key=?',key);if(existing){need(actor(u,existing.family_id));return {existing};}
    if(!methods.includes(b.method))fail('Forma de pagamento inválida.');
-   const plan=b.plan||f.plan;if(!['monthly','annual'].includes(plan))fail('Plano inválido.');
+   const purpose=b.purpose==='credit'?'credit':b.projectId?'project':'membership',plan=purpose==='membership'?(b.plan||f.plan):'monthly';if(!['monthly','annual'].includes(plan))fail('Plano inválido.');if(plan==='annual')fail('A anuidade foi encerrada. A participação é pela mensalidade, que vira créditos para imprimir.');
+   if(purpose==='credit'&&b.method!=='pix_cash')fail('Créditos avulsos são pagos por PIX.');
    const installments=b.method==='card_installments'?integer(b.installments??1,'Parcelas',1,12):1;
    if(b.purpose==='project'&&!b.projectId)fail('Escolha um projeto concluído.');
-   const projectId=b.projectId?integer(b.projectId,'Projeto',1,2147483647):null,cfg=await config();let amount=plan==='annual'?cfg.annual:cfg.monthly;
+   const projectId=purpose==='project'?integer(b.projectId,'Projeto',1,2147483647):null,cfg=await config();let amount=purpose==='credit'?integer(b.amountCents,'Valor dos créditos',500,10000000):cfg.monthly;
    if(projectId){const p=await db.one('SELECT * FROM projects WHERE id=? AND family_id=?',projectId,fid);if(!p||!['queued','printing','ready','picked','completed'].includes(p.status)||p.paid)fail('O projeto precisa estar aprovado e sem pagamento.');if(Number(p.exempt))fail('Pedido isento / bonificado não gera cobrança.');if(recurring(b.method))fail('Impressões avulsas não podem gerar assinatura.');amount=p.charge-await projectReceived(projectId);}
    integer(amount,'Valor em centavos',1,10000000);
-   const pending=await db.one("SELECT id FROM billing_contracts WHERE family_id=? AND purpose=? AND (status IN ('creating','pending','needs_review') OR (provider='asaas' AND method IN ('pix_recurring','card_recurring') AND status IN ('active','past_due')) OR "+outstandingInstallments+")"+(projectId?' AND project_id=?':''),fid,projectId?'project':'membership',...(projectId?[projectId]:[]));
-   if(pending)fail('Já existe cobrança ou recorrência em andamento. Abra a cobrança existente antes de criar outra.',409);
+   const pending=await db.one("SELECT id FROM billing_contracts WHERE family_id=? AND purpose=? AND (status IN ('creating','pending','needs_review') OR (provider='asaas' AND method IN ('pix_recurring','card_recurring') AND status IN ('active','past_due')) OR "+outstandingInstallments+")"+(projectId?' AND project_id=?':''),fid,purpose,...(projectId?[projectId]:[]));
+   if(pending)fail(purpose==='credit'?'Já existe um PIX de créditos aguardando pagamento para esta família. Pague ou cancele esse PIX antes de gerar outro.':'Já existe cobrança ou recorrência em andamento. Abra a cobrança existente antes de criar outra.',409);
    const customer=b.customer||{},name=str(customer.name||u.name,'Nome do responsável',100),email=str(customer.email||u.email,'E-mail',150),document=String(customer.document||'').replace(/\D/g,''),phone=typeof customer.phone==='string'?customer.phone.slice(0,30):'';
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('E-mail inválido.');if(enabled&&!/^(\d{11}|\d{14})$/.test(document))fail('Informe o CPF ou CNPJ do pagador para emitir a cobrança.');
-   const id=randomUUID();await db.run('INSERT INTO billing_contracts(id,family_id,project_id,purpose,plan,provider,environment,method,installments,amount_cents,status,request_key,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,fid,projectId,projectId?'project':'membership',plan,selected.id,enabled?(env.ASAAS_ENV||'production'):'manual',b.method,installments,amount,'creating',key,u.id,now(),now());
-   await audit(u,'billing.create',id);return {id,input:{subscriptionId:id,method:b.method,amountCents:amount,installments:b.method==='card_installments'?installments:undefined,cycle:plan==='annual'?'YEARLY':'MONTHLY',customer:{name,email,document:document||undefined,phone},splitRules,projectDue:projectId?daysAhead(3):undefined,description:projectId?'Impressão #'+projectId+' — Clube Maker 3D Emersol':(plan==='annual'?'Anuidade':'Mensalidade')+' — Clube Maker 3D Emersol'}};
+   const id=randomUUID();await db.run('INSERT INTO billing_contracts(id,family_id,project_id,purpose,plan,provider,environment,method,installments,amount_cents,status,request_key,created_by,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,fid,projectId,purpose,plan,selected.id,enabled?(env.ASAAS_ENV||'production'):'manual',b.method,installments,amount,'creating',key,u.id,now(),now());
+   await audit(u,'billing.create',id);return {id,input:{subscriptionId:id,method:b.method,amountCents:amount,installments:b.method==='card_installments'?installments:undefined,cycle:plan==='annual'?'YEARLY':'MONTHLY',customer:{name,email,document:document||undefined,phone},splitRules,projectDue:projectId?daysAhead(3):undefined,description:projectId?'Impressão #'+projectId+' — Clube Maker 3D Emersol':purpose==='credit'?'Créditos de impressão — Clube Maker 3D Emersol':'Mensalidade (vira créditos) — Clube Maker 3D Emersol'}};
   });
   if(intent.existing)return safe(intent.existing);
   try{const dueDate=intent.input.projectDue||localDate(),{projectDue,...input}=intent.input,result=await selected.createCharge({...input,dueDate});const c=await finalize(intent.id,result);let whatsapp=false;try{whatsapp=(await onCharge({...c,...result,dueDate}))?.queued===true;}catch{/* Scheduler recovers invoices by contract; issuing never repeats because notification failed. */}return {...c,whatsapp};}
@@ -88,12 +90,14 @@ export function createBilling({db,fail,str,integer,config,env=process.env,provid
    if(!recurring(c.method)&&already)entitlement=c.current_period_end;
    else {const anchor=prior?.ending&&prior.ending>localDate()?prior.ending:localDate();entitlement=nextPeriod(anchor,c.plan);}
   }
-  const description=(c.purpose==='project'?'Impressão #'+c.project_id:(c.plan==='annual'?'Anuidade':'Mensalidade'))+' · '+(source==='manual'?'recebimento manual':'Asaas'),entryDate=validDay(event.paidDate)||localDate();
+  const description=(c.purpose==='project'?'Impressão #'+c.project_id:c.purpose==='credit'?'Créditos':(c.plan==='annual'?'Anuidade':'Mensalidade'))+' · '+(source==='manual'?'recebimento manual':'Asaas'),entryDate=validDay(event.paidDate)||localDate();
   let paymentId=null;
   if(c.purpose==='membership')paymentId=Number((await db.run('INSERT INTO payments(family_id,description,cents,created) VALUES(?,?,?,?)',c.family_id,description,event.amountCents,now())).lastInsertRowid);
-  const entryId=Number((await db.run('INSERT INTO cash_entries(scope,family_id,kind,category,description,cents,entry_date,source_key,created_by,created) VALUES(?,?,?,?,?,?,?,?,?,?)','club',c.family_id,'income',c.purpose==='project'?'printing':'membership',description,event.amountCents,entryDate,paymentId?'payment:'+paymentId:(await db.one('SELECT id FROM cash_entries WHERE source_key=?','project:'+c.project_id))?'project:'+c.project_id+':part:'+event.gatewayChargeId:'project:'+c.project_id,c.created_by,now())).lastInsertRowid);
+  const entryId=Number((await db.run('INSERT INTO cash_entries(scope,family_id,kind,category,description,cents,entry_date,source_key,created_by,created) VALUES(?,?,?,?,?,?,?,?,?,?)','club',c.family_id,'income',c.purpose==='membership'?'membership':'printing',description,event.amountCents,entryDate,paymentId?'payment:'+paymentId:c.purpose==='credit'?'credit:'+source+':'+event.gatewayChargeId:(await db.one('SELECT id FROM cash_entries WHERE source_key=?','project:'+c.project_id))?'project:'+c.project_id+':part:'+event.gatewayChargeId:'project:'+c.project_id,c.created_by,now())).lastInsertRowid);
   await db.run('INSERT INTO billing_receipts(gateway,gateway_charge_id,contract_id,amount_cents,status,payment_id,entry_id,entitlement_end,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',source,event.gatewayChargeId,c.id,event.amountCents,'paid',paymentId,entryId,entitlement,now(),now());
   if(c.project_id)await db.run('UPDATE projects SET paid=CASE WHEN charge<=? THEN 1 ELSE 0 END WHERE id=?',await projectReceived(c.project_id),c.project_id);
+  // Mensalidade e recarga viram créditos da família, que não vencem.
+  if(c.purpose!=='project')await addCredit(db,{familyId:c.family_id,kind:c.purpose==='credit'?'topup':'membership',cents:event.amountCents,description:c.purpose==='credit'?'Créditos adicionados'+(source==='manual'?' (recebimento manual)':' por PIX'):(c.plan==='annual'?'Anuidade':'Mensalidade')+' paga'+(source==='manual'?' (recebimento manual)':''),sourceKey:'receipt:'+source+':'+event.gatewayChargeId,createdBy:c.created_by});
   await db.run("UPDATE billing_contracts SET status=CASE WHEN status='cancelled' THEN status ELSE 'active' END,current_period_end=COALESCE(?,current_period_end),updated=? WHERE id=?",entitlement,now(),c.id);
   return {paid:true};
  }
@@ -110,7 +114,7 @@ export function createBilling({db,fail,str,integer,config,env=process.env,provid
    if(event.type==='payment.refunded'){
     const r=await db.one('SELECT * FROM billing_receipts WHERE gateway=? AND gateway_charge_id=?',source,event.gatewayChargeId);
     if(r?.status==='refunded')return {duplicate:true};
-    if(r){await db.run("UPDATE billing_receipts SET status='refunded',updated=? WHERE gateway=? AND gateway_charge_id=?",now(),source,event.gatewayChargeId);if(r.entry_id)await db.run('UPDATE cash_entries SET voided_at=?,void_reason=? WHERE id=?',now(),'Estorno / chargeback comunicado pelo Asaas',r.entry_id);}
+    if(r){await db.run("UPDATE billing_receipts SET status='refunded',updated=? WHERE gateway=? AND gateway_charge_id=?",now(),source,event.gatewayChargeId);if(r.entry_id)await db.run('UPDATE cash_entries SET voided_at=?,void_reason=? WHERE id=?',now(),'Estorno / chargeback comunicado pelo Asaas',r.entry_id);if(c.purpose!=='project'&&r.status==='paid')await addCredit(db,{familyId:c.family_id,kind:'reversal',cents:-Number(r.amount_cents),description:'Estorno do pagamento ('+(c.purpose==='credit'?'créditos':'mensalidade')+')',sourceKey:'refund:'+source+':'+event.gatewayChargeId});}
     else await db.run('INSERT INTO billing_receipts(gateway,gateway_charge_id,contract_id,amount_cents,status,created,updated) VALUES(?,?,?,?,?,?,?)',source,event.gatewayChargeId,c.id,event.amountCents||0,'refunded',now(),now());
     const remaining=await db.one("SELECT MAX(entitlement_end) ending,COUNT(*) n FROM billing_receipts WHERE contract_id=? AND status='paid'",c.id);
     await db.run("UPDATE billing_contracts SET status=CASE WHEN status='cancelled' THEN status ELSE ? END,current_period_end=?,updated=? WHERE id=?",Number(remaining?.n)>0?'active':'refunded',remaining?.ending||null,now(),c.id);

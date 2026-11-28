@@ -27,8 +27,8 @@ test('a equipe cria o pedido em nome da família e já pode orçar',async t=>{
  function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};}
  const admin=client(),guardian=client(),learner=client(),other=client(),op=client(),fin=client();
  await admin('/setup',{name:'Emerson',email:'admin@behalf.test',password:pass});
- const family=await admin('/families',{name:'Família Oliveira',plan:'monthly'});
- const otherFamily=await admin('/families',{name:'Outra família',plan:'monthly'});
+ const family=await admin('/families',{name:'Família Oliveira',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:family.id,cents:100000,reason:'Créditos de teste'});
+ const otherFamily=await admin('/families',{name:'Outra família',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:otherFamily.id,cents:100000,reason:'Créditos de teste'});
  async function enroll(c,role,email,fid){const inv=await admin('/invites',{familyId:fid,role});await c('/register',{token:inv.token,name:email.split('@')[0],email,password:pass});}
  await enroll(guardian,'guardian','marina@behalf.test',family.id);
  await enroll(learner,'learner','ana@behalf.test',family.id);
@@ -87,7 +87,8 @@ test('a equipe cria o pedido em nome da família e já pode orçar',async t=>{
  const approved=await guardian(`/projects/${repeat.id}`);
  assert.equal(approved.status,'queued');
  assert.match(approved.events.map(e=>e.text).join('\n'),/confirmação do responsável registrada pela equipe, por operador/);
- assert.ok(again.quote.total>0);{assert.equal(card.charge.issued,true);assert.equal(card.charge.method,'card_installments');assert.equal(approved.payment.method,'card_installments');assert.equal(approved.payment.installments,2);}
+ // Sem link de pagamento: o valor fica reservado nos créditos da família.
+ assert.ok(again.quote.total>0);assert.equal(card.charge,undefined);assert.equal(approved.payment,null);assert.match(approved.events.map(e=>e.text).join('\n'),/reservados dos créditos da família/);
  await op(`/projects/${repeat.id}/approvefamily`,{...asQuoted,confirmed:true},400);
  const pixRepeat=await op(`/projects/${created.id}/duplicate`,{}),pixView=await guardian(`/projects/${pixRepeat.id}`);
  const pixApproved=await op(`/projects/${pixRepeat.id}/approvefamily`,{total:pixView.quote.total,included:pixView.quote.included,confirmed:true});

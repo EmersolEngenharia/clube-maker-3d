@@ -6,7 +6,7 @@ const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).
 export const guardianLike=u=>Boolean(u)&&(u.role==='guardian'||(u.role==='admin'&&Boolean(u.family_id)));
 export function draftText(cfg){
  const text=readFileSync(new URL('./db/regulamento-proposta.md',import.meta.url),'utf8');
- return text.replaceAll('{mensalidade}',money(cfg.monthly)).replaceAll('{anuidade}',money(cfg.annual)).replaceAll('{horas}',String(cfg.hours).replace('.',',')).replaceAll('{hora_extra}',money(cfg.extra)).replaceAll('{acrescimo}',String(cfg.markup).replace('.',','));
+ return text.replaceAll('{mensalidade}',money(cfg.monthly)).replaceAll('{anuidade}',money(cfg.annual||0)).replaceAll('{horas}',String(cfg.hours).replace('.',',')).replaceAll('{hora_extra}',money(cfg.extra)).replaceAll('{acrescimo}',String(cfg.markup).replace('.',','));
 }
 export function createTerms({db,fail,str,body,json,config,broadcasts,clock=()=>new Date(),env=process.env}){
  const one=(q,...a)=>db.one(q,...a),all=(q,...a)=>db.all(q,...a),run=(q,...a)=>db.run(q,...a),stamp=()=>clock().toISOString();

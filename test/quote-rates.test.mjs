@@ -27,7 +27,7 @@ test('o orçamento guarda a hora e o filamento ajustados pela equipe',async t=>{
  function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};}
  const admin=client(),guardian=client(),learner=client(),op=client(),fin=client();
  await admin('/setup',{name:'Emerson',email:'admin@rates.test',password:pass});
- const family=await admin('/families',{name:'Família Preço',plan:'monthly'});
+ const family=await admin('/families',{name:'Família Preço',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:family.id,cents:100000,reason:'Créditos de teste'});
  async function enroll(c,role,email){const inv=await admin('/invites',{familyId:family.id,role});await c('/register',{token:inv.token,name:email.split('@')[0],email,password:pass});}
  await enroll(guardian,'guardian','marina@rates.test');
  await enroll(learner,'learner','ana@rates.test');
@@ -45,10 +45,10 @@ test('o orçamento guarda a hora e o filamento ajustados pela equipe',async t=>{
  const plain=await order();
  await op(`/projects/${plain.id}/quote`,{minutes:60,grams:100,material:'PLA',note:'Preço padrão.'});
  const standard=await guardian(`/projects/${plain.id}`);
- assert.equal(standard.extra_rate,600);
+ assert.equal(standard.extra_rate,500);
  assert.equal(standard.material_rate,12000);
  assert.equal(standard.custom_rates,0);
- assert.equal(standard.quote.extraCost,600);
+ assert.equal(standard.quote.extraCost,500);
  assert.equal(standard.quote.materialCost,1200);
  const custom=await order();
  await op(`/projects/${custom.id}/quote`,{...rates,extraRate:-1},400);
@@ -69,5 +69,5 @@ test('o orçamento guarda a hora e o filamento ajustados pela equipe',async t=>{
  assert.equal(kept.material_rate,30000);
  assert.equal(kept.quote.extraCost,500);
  assert.equal(kept.quote.total,3500);
- assert.equal((await guardian(`/projects/${plain.id}`)).extra_rate,600);
+ assert.equal((await guardian(`/projects/${plain.id}`)).extra_rate,500);
 });

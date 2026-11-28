@@ -1,3 +1,4 @@
+import {addCredit} from './credits.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {isAdmin,isTeam,canFinance,canOperate} from './permissions.mjs';
 import {localDate,monthEnd,expiry} from './quota.mjs';
@@ -163,6 +164,8 @@ export function createOperations({db,quota,fail,str,integer,body,json,creds,pass
    const entryDate=date(b.entryDate||localDate());if(entryDate>localDate())fail('Registre apenas recebimentos já realizados.');
    const id=Number((await run('INSERT INTO payments(family_id,description,cents,created) VALUES(?,?,?,?)',f.id,description,cents,now())).lastInsertRowid);
    const entryId=await addEntry({familyId:f.id,kind:'income',category:'membership',description,cents,entryDate,sourceKey:'payment:'+id,createdBy:u.id,key});
+   // A mensalidade recebida vira créditos da família (valor efetivamente recebido).
+   if(cents>0)await addCredit(db,{familyId:f.id,kind:'membership',cents,description:'Mensalidade registrada pela equipe',sourceKey:'payment:'+id,createdBy:u.id});
    await audit(u,'finance.payment.received',entryId);json(res,{ok:true,id});return true;
   }
   if(path==='/api/finance'&&method==='GET'){

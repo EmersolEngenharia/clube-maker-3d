@@ -16,7 +16,7 @@ test('administrador que é responsável da família aprova o pedido da própria 
  function client(){let cookie='';return async(path,b,expected=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{})},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const j=await r.json();assert.equal(r.status,expected,`${path}: ${JSON.stringify(j)}`);return j;};}
  const admin=client(),kid=client();
  await admin('/setup',{name:'Dono',email:'dono@x.test',password:'ideias'});
- const fam=await admin('/families',{name:'Miranda',plan:'monthly'}),other=await admin('/families',{name:'Outra',plan:'monthly'});
+ const fam=await admin('/families',{name:'Miranda',plan:'monthly'}),other=await admin('/families',{name:'Outra',plan:'monthly'});await admin('/billing/credits/adjust',{familyId:fam.id,cents:100000,reason:'Créditos de teste'});
  const inv=await admin('/invites',{familyId:fam.id,role:'learner'});await kid('/register',{token:inv.token,name:'Helena',email:'h@x.test',password:'ideias'});
  const sql=new DatabaseSync(join(dir,'maker.sqlite'));sql.prepare('UPDATE users SET family_id=? WHERE id=1').run(fam.id);sql.close();
  const fil=[{material:'PLA',color:'Branco',grams:9}],start=(await kid('/schedule/suggest?minutes=32')).suggestions[0];
