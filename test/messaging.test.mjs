@@ -67,3 +67,10 @@ test('relatório considera despesas do clube uma única vez, estornos, participa
  const f=await fixture(t);await f.db.transaction(async()=>{await f.db.run("INSERT INTO participants(id,family_id,name) VALUES(1,1,'Ana')");for(const [id,scope,kind,cat,value]of [[1,'family','income','sales',30000],[2,'family','expense','supplies',5000],[3,'club','income','membership',15000],[4,'family','expense','supplies',9999]]){await f.db.run('INSERT INTO cash_entries(id,scope,family_id,kind,category,description,cents,entry_date,created,voided_at) VALUES(?,?,1,?,?,?,?,?,?,?)',id,scope,kind,cat,'Teste',value,'2026-10-12','2026-10-12T12:00:00Z',id===4?'2026-10-13':null);}await f.db.run('INSERT INTO cash_attributions(entry_id,participant_id) VALUES(1,1)');});
  assert.equal(previousMonth('2027-01-01'),'2026-12');const r=await f.db.withRequest(()=>familyReport(f.db,1,'2026-10'));assert.equal(r.income,30000);assert.equal(r.expenses,20000);assert.equal(r.club,15000);assert.equal(r.result,10000);assert.match(r.text,/Ana/);assert.match(r.text,/não representa necessariamente o lucro/);
 });
+test('créditos avulsos pagos no valor da mensalidade seguram o aviso de vencida e alertam o financeiro',async t=>{
+ const f=await fixture(t);await f.automation.tick();assert.equal(f.sent.length,1);
+ await f.db.transaction(async()=>{await f.db.run("INSERT INTO billing_contracts(id,family_id,project_id,purpose,plan,provider,environment,method,installments,amount_cents,status,request_key,created_by,created,updated) VALUES('credit1',1,NULL,'credit','monthly','asaas','sandbox','pix_cash',1,15000,'active','credit-key',2,'2026-10-31T14:00:00Z','2026-10-31T14:00:00Z')");await f.db.run("INSERT INTO billing_receipts(gateway,gateway_charge_id,contract_id,amount_cents,status,created,updated) VALUES('asaas','pay_credit','credit1',15000,'paid','2026-10-31T14:05:00Z','2026-10-31T14:05:00Z')");});
+ f.at('2026-11-01T12:00:00Z');await f.automation.tick();await f.automation.tick();
+ assert.equal(f.sent.filter(s=>s.text.includes('venceu ontem')).length,0);
+ assert.match((await f.automation.settings(f.admin,1)).lastError,/Créditos avulsos pagos cobrem a mensalidade/);
+});

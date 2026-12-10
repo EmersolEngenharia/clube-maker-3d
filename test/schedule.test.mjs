@@ -8,6 +8,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {scheduleDefaults as cfg,fromLocal,isOpen,nextOpen,nextFree,suggestions,reflow,conflict,cleanSettings,createSchedule,matchJob} from '../schedule.mjs';
+import {period} from '../domain.mjs';
 import {analyzePrintFile} from '../slicer.mjs';
 import {createPrinter} from '../printer.mjs';
 import {mqtt,parsePackets,mergeReport,toStatus,startBridge} from '../scripts/printer-bridge.mjs';
@@ -109,7 +110,7 @@ test('agendamento conta na cota, some para as outras famílias e passa por valid
  await assert.rejects(f.call(u.admin,'/api/schedule/bookings',f.booking()),e=>e.status===403);
  const q=await f.call(u.ana,'/api/schedule/quote',f.booking());assert.deepEqual([q.included,q.extra,q.extraCost,q.materialCost,q.total],[120,60,600,1200,1800]);
  const {id}=await f.call(u.ana,'/api/schedule/bookings',f.booking());let p=await f.project(id);
- assert.deepEqual([p.status,p.included,p.charge,p.period],['queued',120,1800,'2026-11']);assert.ok(f.sent.some(m=>m.to==='team'&&/novo agendamento/.test(m.text)));
+ assert.deepEqual([p.status,p.included,p.charge,p.period],['queued',120,1800,period()]);assert.ok(f.sent.some(m=>m.to==='team'&&/novo agendamento/.test(m.text)));
  await assert.rejects(f.call(u.bia,'/api/schedule/bookings',f.booking({startsAt:at('2026-11-09',16).toISOString()})),e=>e.status===409);
  const seen=await f.call(u.bia,'/api/schedule?from=2026-11-09&days=3');assert.deepEqual(seen.slots,[{start:at('2026-11-09',14).toISOString(),end:at('2026-11-09',17).toISOString(),busy:true}]);assert.equal(seen.bookings.length,0);assert.equal(seen.settings.teamWhatsapp,undefined);
  const mine=await f.call(u.ana,'/api/schedule?from=2026-11-09&days=3');assert.equal(mine.slots[0].name,'Vaso');assert.equal(mine.slots[0].family,undefined);assert.equal((await f.call(u.admin,'/api/schedule')).slots[0].family,'Família A');

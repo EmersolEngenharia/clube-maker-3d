@@ -43,6 +43,11 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  const u={...g,role:'guardian'},plan='monthly';
  await billing.create({familyId:a.family_id,requestKey:'automatic:'+a.family_id+':'+(a.start_date||day().slice(0,7)),plan,method:plan==='monthly'?'pix_recurring':'card_installments',installments:plan==='annual'?a.installments:undefined,customer:{name:g.name,email:g.email,document:a.document,phone:g.whatsapp},automatic:true},u);
  }
+ // A family that paid a credit top-up worth at least the monthly fee, from 20 days before the due date on, already
+ // put that month's money into the club: the membership reminder would read as a false "you did not pay".
+ async function creditCovers(fid,due,cents){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(due||'')))return false;const from=new Date(due+'T12:00:00Z');from.setUTCDate(from.getUTCDate()-20);
+  const r=await db.withRequest(()=>db.one("SELECT COALESCE(SUM(r.amount_cents),0) AS total FROM billing_receipts r JOIN billing_contracts b ON b.id=r.contract_id WHERE b.family_id=? AND b.purpose='credit' AND r.status='paid' AND r.created>=?",fid,from.toISOString().slice(0,10)));return Number(r?.total||0)>=Number(cents||0)&&Number(cents)>0;}
+ const coveredNote='Créditos avulsos pagos cobrem a mensalidade em aberto: aviso de vencida não enviado. Confira e cancele a mensalidade no Asaas.';
  async function scanInvoices(a){const c=await db.withRequest(()=>db.one('SELECT * FROM billing_contracts WHERE id=?',a.contract_id));if(!c||c.provider!=='asaas')return;
  if(['cancelled','refunded','needs_review','creating'].includes(c.status))return;
  if(c.plan==='annual'&&c.current_period_end&&c.current_period_end<day()){
@@ -55,7 +60,7 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  const yesterday=new Date(day()+'T12:00:00Z');yesterday.setUTCDate(yesterday.getUTCDate()-1);const yd=yesterday.toISOString().slice(0,10);
  for(const p of rows){if(p.externalReference!==c.id||!p.id||!checkoutURL(p.invoiceUrl)||!['PENDING','OVERDUE'].includes(p.status))continue;const due=p.dueDate;if(typeof due!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(due))continue;
  if(due===day()&&hour()>=9)await db.transaction(()=>enqueue({key:'invoice:'+c.id+':'+p.id,fid:a.family_id,kind:'invoice',contract:c.id,charge:p.id,due}));
- if(due===yd&&hour()>=9)await db.transaction(()=>enqueue({key:'overdue:'+c.id+':'+p.id,fid:a.family_id,kind:'overdue',contract:c.id,charge:p.id,due}));
+ if(due===yd&&hour()>=9){if(c.purpose==='membership'&&await creditCovers(a.family_id,due,c.amount_cents)){await db.transaction(()=>db.run('UPDATE family_automation SET last_error=?,updated=? WHERE family_id=?',coveredNote,stamp(),a.family_id));continue;}await db.transaction(()=>enqueue({key:'overdue:'+c.id+':'+p.id,fid:a.family_id,kind:'overdue',contract:c.id,charge:p.id,due}));}
  }
  }
  async function diagnostic(u,test=false){if(!isAdmin(u))fail('Ação exclusiva da administração.',403);const base={enabled:enabled(),configured:client.configured,url:env.EVOLUTION_URL||'',instance:client.instance||'',keyPresent:Boolean(env.EVOLUTION_API_KEY),schedule:'Dia 1 às 09h, America/Sao_Paulo; lembrete D+1 às 09h'};if(!test||!client.configured)return base;try{return {...base,...await client.diagnostic()};}catch{return {...base,connected:false,error:'Não foi possível conectar à instância. Confira o runtime e a Evolution.'};}}
@@ -81,6 +86,7 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  if(job.kind==='renewal')return {number:g.whatsapp,text:`Olá, ${g.name}! O período anual da sua família terminou. A anuidade foi encerrada: a participação agora é pela mensalidade no PIX, que vira créditos para imprimir. Ative pelo portal: ${env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai'}/\nEquipe Financeiro`};
  const c=await db.withRequest(()=>db.one('SELECT * FROM billing_contracts WHERE id=?',job.contract_id));if(!c||['cancelled','refunded'].includes(c.status))return {cancel:true};
  const p=await asaas.call('/payments/'+encodeURIComponent(job.charge_id));if(p.externalReference!==c.id||!['PENDING','OVERDUE'].includes(p.status))return {cancel:true};const url=checkoutURL(p.invoiceUrl);if(!url)return {skip:'Link de pagamento ainda indisponível.'};
+ if(job.kind==='overdue'&&c.purpose==='membership'&&await creditCovers(job.family_id,p.dueDate,c.amount_cents))return {cancel:true};
  const label=job.kind==='overdue'?'Lembrete: sua cobrança venceu ontem. Se já pagou, aguarde a confirmação.':'Seu link de pagamento está disponível.';
  const phrase=paymentPhrase(c.method,c.installments);
  if(project){const m=project.actual_minutes??project.minutes,h=Math.floor(m/60);return {number:g.whatsapp,text:`Olá, ${g.name}! ${label}\nImpressão #${String(project.id).padStart(3,'0')} "${project.name}" no Clube Maker 3D: ${money(c.amount_cents)}.\n${h?h+' h ':''}${m%60} min de impressão · ${project.actual_grams??project.grams} g de ${project.material}.\nVencimento: ${p.dueDate.split('-').reverse().join('/')}.\n${phrase}: ${url}\nAssim que o pagamento cair, a baixa é automática.\nEquipe Financeiro`};}
