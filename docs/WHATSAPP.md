@@ -75,6 +75,10 @@ interrompidos há mais de cinco minutos também exigem revisão. O financeiro po
 recolocar na fila após confirmar que não houve envio na instância. Consultas
 falhas ao Asaas não criam um pagamento nem enviam um link sem validação.
 
+Se a consulta ao Asaas falhar, o portal tenta de novo no ciclo seguinte. O aviso "Falha na automação" só aparece
+depois de três ciclos seguidos com erro, com motivo e horário, e some quando a consulta volta a funcionar. Cada falha
+também fica no log do servidor, com o número da família e o motivo.
+
 ## Orçamentos em uma mensagem só
 
 `messaging/quotes.mjs`: um orçamento pronto espera 10 min na fila de comunicados; outro
