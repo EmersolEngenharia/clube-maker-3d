@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {isTeam,isAdmin,canOperate} from './permissions.mjs';
-import {period,allocation,pricedQuote,chargeWithBonus,quoteCostParts,extraItemsCost,extraItemsText,chargeHistory} from './domain.mjs';
+import {period,allocation,pricedQuote,chargeWithBonus,quoteCostParts,extraItemsCost,chargeHistory} from './domain.mjs';
 import {analyzePrintFile} from './slicer.mjs';
 import {outstandingInstallments} from './payments/billing.mjs';
 import {whatsappNumber} from './messaging/evolution.mjs';
@@ -75,7 +75,7 @@ const when=d=>{const p=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZ
 const span=m=>{const h=Math.floor(m/60),r=m%60;return h?(r?`${h} h ${r} min`:`${h} h`):`${r} min`;};
 const number=id=>'#'+String(id).padStart(3,'0');
 
-export function createSchedule({db,quota,billing,credits=null,broadcasts,config,fail,str,num,integer,body,json,event,env=process.env,clock=()=>new Date(),requireTerms=async()=>{}}){
+export function createSchedule({openQuotes=async()=>'',db,quota,billing,credits=null,broadcasts,config,fail,str,num,integer,body,json,event,env=process.env,clock=()=>new Date(),requireTerms=async()=>{}}){
  const one=(q,...a)=>db.one(q,...a),all=(q,...a)=>db.all(q,...a),run=(q,...a)=>db.run(q,...a);
  const stamp=()=>clock().toISOString(),origin=env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai';
  let running=false,measured=()=>null;
@@ -179,12 +179,6 @@ export function createSchedule({db,quota,billing,credits=null,broadcasts,config,
   await event(p.id,`${had?(moved?'Horário anterior indisponível; novo horário':'Horário confirmado'):'Entrou na agenda da impressora'}: ${when(s.starts_at)}.`);
   if(had?.self_service&&!had.validated_at)await tellTeam(`Clube Maker 3D: o responsável aprovou o agendamento ${number(p.id)} "${p.name}" para ${when(s.starts_at)} (${span(p.minutes)}). Falta a validação da equipe: ${link(p.id)}`,u.id);
   return s;
- }
- // Avisa o responsável de que há um orçamento esperando: valor, uso da cota e o link para aprovar.
- async function onQuoted(p,u,q){
-  const hours=m=>`${Number((m/60).toFixed(1)).toLocaleString('pt-BR')} h`;
-  const listed=extraItemsText(p.extra_items),missing=q.credits!=null&&q.total>0?q.total-q.credits:0;
-  await tellFamily(p.family_id,`Olá, {nome}! O orçamento do pedido ${number(p.id)} "${p.name}" está pronto. Tempo estimado: ${span(p.minutes)} (${p.minutes} min, ${p.grams} g de ${p.material}). ${q.hoursLine}. ${costLine({...p,charge:q.total,included:q.included})}${Number(p.custom_rates)?` Valores deste pedido: hora ${money(p.extra_rate)} e filamento ${money(p.material_rate)}/kg.`:''}${listed?` Itens adicionais: ${listed}.`:''} Proposta: ${p.quote_note}\n${missing>0?`Para aprovar, faltam ${money(missing)} em créditos: o pedido custa ${money(q.total)} e a família tem ${money(q.credits)}. Abra o pedido, toque em Conferir e aprovar orçamento e em Adicionar créditos para gerar o PIX. Quando o pagamento cair, volte e aprove: ${link(p.id)}`:`Ao aprovar, ${q.total>0?`o valor fica reservado nos créditos da família${q.credits!=null?` (disponível agora: ${money(Math.max(0,q.credits))})`:''} e`:''} o pedido entra na fila de impressão. Confira e aprove: ${link(p.id)}`}`,u?.id);
  }
  async function beforeStart(p){
   const s=await slotOf(p.id);if(!s)return;
@@ -430,7 +424,7 @@ export function createSchedule({db,quota,billing,credits=null,broadcasts,config,
   await db.transaction(async()=>{
    if(c.project_id){await event(c.project_id,chargeHistory({cents:e.amountCents,method:c.method,installments:c.installments,paid:true}));const fresh=await one('SELECT * FROM projects WHERE id=?',c.project_id);if(fresh?.status==='picked'&&(Number(fresh.paid)||Number(fresh.exempt))){await run("UPDATE projects SET status='completed',updated=? WHERE id=?",stamp(),fresh.id);await event(fresh.id,'Pagamento recebido. Pedido concluído.');}}
    const wallet=!c.project_id&&credits?await credits.balance(c.family_id):null;
-   await tellFamily(c.family_id,`Olá, {nome}! Recebemos o pagamento ${what}: ${money(e.amountCents)}.${wallet?` O valor entrou nos créditos da família, que agora tem ${money(wallet.balance)} para imprimir. Créditos não vencem.`:''} Obrigado! 💚\nEquipe Clube Maker 3D`);
+   await tellFamily(c.family_id,`Olá, {nome}! Recebemos o pagamento ${what}: ${money(e.amountCents)}.${wallet?` O valor entrou nos créditos da família, que agora tem ${money(wallet.balance)} para imprimir. Créditos não vencem.`:''} Obrigado! 💚${c.project_id?'':await openQuotes(c.family_id)}\nEquipe Clube Maker 3D`);
    await tellTeam(`Clube Maker 3D: pagamento recebido de ${c.family_name}, ${what}: ${money(e.amountCents)}. Baixa e lançamento no caixa feitos automaticamente.`);
   });
  }
@@ -454,5 +448,5 @@ export function createSchedule({db,quota,billing,credits=null,broadcasts,config,
    }else if(kind==='failed')await tellTeam(`Clube Maker 3D: a impressora parou com erro${p?` durante o pedido ${number(p.id)} "${p.name}"`:''}. Confira a máquina${p?` e registre no portal: ${link(p.id)}`:'.'}`);
   });
  }
- return {route,settings,backfill,ensureSlot,onApproved,onQuoted,beforeStart,onStarted,settle,onFinished,onFailed,onCancelled,projectSlot,tick,onPaid,onManualPaid,onPrinter,useMeasured:fn=>{measured=fn;},printingFamily:async()=>(await one("SELECT family_id FROM projects WHERE status='printing'"))?.family_id??null};
+ return {route,settings,backfill,ensureSlot,onApproved,beforeStart,onStarted,settle,onFinished,onFailed,onCancelled,projectSlot,tick,onPaid,onManualPaid,onPrinter,useMeasured:fn=>{measured=fn;},printingFamily:async()=>(await one("SELECT family_id FROM projects WHERE status='printing'"))?.family_id??null};
 }

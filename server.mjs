@@ -5,6 +5,7 @@ import {createFeatures} from './features.mjs';
 import {isTeam,isAdmin,canFinance,canOperate} from './permissions.mjs';
 import {createQuota,computeQuota} from './quota.mjs';
 import {createAutomation} from './messaging/automation.mjs';
+import {createQuoteNotices} from './messaging/quotes.mjs';
 import {createDeliveryTracker} from './messaging/delivery.mjs';
 import {createBroadcasts,mediaType} from './messaging/broadcasts.mjs';
 import {EvolutionClient} from './messaging/evolution.mjs';
@@ -151,7 +152,8 @@ async function billingRequest(req,res,path){
   if(!canFinance(u)&&!(u.role==='guardian'&&u.family_id===fid))fail('Ação exclusiva do responsável da família ou do financeiro.',403);
   if(!Number.isInteger(b.amountCents))fail('Informe o valor dos créditos.');
   const g=await db.withRequest(()=>orderPayer(fid)),key=typeof b.requestKey==='string'&&/^[A-Za-z0-9_-]{8,60}$/.test(b.requestKey)?b.requestKey:randomBytes(12).toString('hex');
-  const c=await billing.create({familyId:fid,purpose:'credit',method:'pix_cash',amountCents:b.amountCents,requestKey:'credit:'+fid+':'+key,customer:{name:g.name,email:g.email,document:g.document||'',phone:g.whatsapp||''}},u);
+  const reuse=b.amountCents>=500?await quotes.chosen(fid,b.amountCents,u):null;
+  const c=await billing.create({familyId:fid,purpose:'credit',method:'pix_cash',amountCents:b.amountCents,requestKey:reuse||'credit:'+fid+':'+key,customer:{name:g.name,email:g.email,document:g.document||'',phone:g.whatsapp||''}},u);
   let pix=null;if(billing.automatic&&c.provider==='asaas'&&['pending','active'].includes(c.status)){try{pix=await billing.pix(c.id,u);}catch{pix=null;}}
   return json(res,{...c,pix});
  }
@@ -360,7 +362,7 @@ async function handle(req,res){
         const bonusMinutes=optInt(b.bonusMinutes,'Horas bonificadas',0,10000),bonusCents=optInt(b.bonusCents,'Bonificação em valor',0,100000000),extraItems=extraItemsInput(b.extraItems);
         if(bonusMinutes>minutes)fail('A bonificação de horas não pode passar do tempo do orçamento.');
         const listed=extraItemsText(extraItems);
-        (await run("UPDATE projects SET status='approval',minutes=?,grams=?,material=?,material_rate=?,extra_rate=?,quote_note=?,bonus_minutes=?,bonus_cents=?,custom_rates=?,extra_items=?,updated=? WHERE id=?",minutes,grams,m.name,rates.materialRate,rates.extraRate,note,bonusMinutes,bonusCents,rates.custom,JSON.stringify(extraItems),now(),id));(await event(id,`Orçamento preparado. Proposta à família: ${note.replace(/[.!?…]\s*$/,'')}.${rates.custom?` Valores ajustados pela equipe: hora ${brMoney(rates.extraRate)} e filamento ${brMoney(rates.materialRate)}/kg.`:''}${listed?` Itens adicionais: ${listed}.`:''} Aguardando aprovação do responsável.`));{const fresh=(await project(id,u));await schedule.onQuoted(fresh,u,await quote(fresh));}
+        (await run("UPDATE projects SET status='approval',minutes=?,grams=?,material=?,material_rate=?,extra_rate=?,quote_note=?,bonus_minutes=?,bonus_cents=?,custom_rates=?,extra_items=?,updated=? WHERE id=?",minutes,grams,m.name,rates.materialRate,rates.extraRate,note,bonusMinutes,bonusCents,rates.custom,JSON.stringify(extraItems),now(),id));(await event(id,`Orçamento preparado. Proposta à família: ${note.replace(/[.!?…]\s*$/,'')}.${rates.custom?` Valores ajustados pela equipe: hora ${brMoney(rates.extraRate)} e filamento ${brMoney(rates.materialRate)}/kg.`:''}${listed?` Itens adicionais: ${listed}.`:''} Aguardando aprovação do responsável.`));await quotes.queue(p.family_id,u);
       }
       else if(action==='license'){authorized(u,canOperate(u)?null:['admin']);if(b.checked!==true)fail('Confirme que conferiu a licença do modelo.');if(!['draft','review','question','approval','failed'].includes(p.status))fail('A licença é conferida antes do orçamento.');if(!(await run('UPDATE model_links SET license_checked_by=?,license_checked_at=? WHERE project_id=? AND license_checked_at IS NULL',u.id,now(),id)).changes)fail('Este pedido não tem licença para conferir.',409);(await event(id,'A equipe conferiu a licença do modelo e liberou a impressão.'));}
       else if(action==='approve'){
@@ -410,7 +412,7 @@ async function handle(req,res){
           await run('INSERT INTO audit_log(user_id,action,target,created) VALUES(?,?,?,?)',u.id,'projects.duplicate',`${id}->${copyId}`,now());
          });
         }catch(e){for(const k of keys)await storage.remove(k).catch(()=>{});throw e;}
-        {const fresh=await project(copyId,u);await schedule.onQuoted(fresh,u,await quote(fresh));}
+        await quotes.queue(p.family_id,u);
         return json(res,{ok:true,id:copyId});
       }
       else fail('Ação não encontrada.',404);
@@ -444,11 +446,12 @@ const gallery=createGallery({db,storage,fail,str,integer,num,body,json,event,mod
 const automationTimer=setInterval(()=>automation.tick().catch(()=>console.error('Falha no ciclo de automação WhatsApp.')),60000);automationTimer.unref();
 const broadcasts=createBroadcasts({db,storage,fail,evolution});
 const broadcastTimer=setInterval(()=>broadcasts.tick().catch(()=>console.error('Falha no envio de comunicados.')),20000);broadcastTimer.unref();
+const quotes=createQuoteNotices({db,quota,credits,billing,config,broadcasts});broadcasts.usePrepare(quotes.prepare);
 const deliveries=createDeliveryTracker({db,client:evolution,enabled:broadcasts.enabled});
 const deliveryTimer=setInterval(()=>deliveries.tick().catch(()=>console.error('Falha ao conferir entregas do WhatsApp.')),60000);deliveryTimer.unref();
 const terms=createTerms({db,fail,str,body,json,config,broadcasts});
 await db.transaction(()=>terms.seed());
-const schedule=createSchedule({db,quota,billing,credits,broadcasts,config,fail,str,num,integer,body,json,event,requireTerms:fid=>terms.require(fid)});
+const schedule=createSchedule({openQuotes:fid=>quotes.afterPayment(fid),db,quota,billing,credits,broadcasts,config,fail,str,num,integer,body,json,event,requireTerms:fid=>terms.require(fid)});
 await db.transaction(()=>schedule.backfill());
 const printer=createPrinter({db,fail,onEvent:(kind,info)=>schedule.onPrinter(kind,info),printingFamily:()=>schedule.printingFamily(),otherSource:()=>homeAssistant.active(),liveFrame:{available:()=>homeAssistant.frame.available(),get:()=>homeAssistant.frame.get()}});
 schedule.useMeasured(()=>printer.lastJob());
