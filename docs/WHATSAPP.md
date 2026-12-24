@@ -75,6 +75,16 @@ interrompidos há mais de cinco minutos também exigem revisão. O financeiro po
 recolocar na fila após confirmar que não houve envio na instância. Consultas
 falhas ao Asaas não criam um pagamento nem enviam um link sem validação.
 
+## Confirmação de entrega
+
+`messaging/delivery.mjs` consulta `/chat/findStatusMessage` da Evolution e grava
+`delivery_status` (server, error, delivered, read) nas duas filas: a cada minuto na
+primeira hora, depois a cada 30 min, por até 7 dias. Aparece em Comunicados e em
+Cobranças → WhatsApp. Depende de a Evolution guardar as atualizações
+(`DATABASE_SAVE_MESSAGE_UPDATE=true` no servidor dela); sem isso, o envio fica como
+"entrega não confirmada". O portal não reenvia nada sozinho.
+Migração: `20261224120000_maker3d_whatsapp_delivery_status`, aplicada antes da versão.
+
 ## Homologação
 
 Testes locais usam Evolution e Asaas simulados. Conferir em produção a instância,

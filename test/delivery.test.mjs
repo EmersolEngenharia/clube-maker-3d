@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createDatabase} from '../db.mjs';
+import {EvolutionClient,EvolutionError} from '../messaging/evolution.mjs';
+import {bestStatus,createDeliveryTracker} from '../messaging/delivery.mjs';
+import {createBroadcasts} from '../messaging/broadcasts.mjs';
+test('a consulta de entrega usa só o id e ignora respostas de outra mensagem',async()=>{
+ const calls=[],c=new EvolutionClient({url:'https://evo.test',key:'k',instance:'Atendimento',fetchImpl:async(url,o)=>{calls.push({url,body:JSON.parse(o.body)});return {ok:true,json:async()=>[{keyId:'m1',status:'DELIVERY_ACK'},{keyId:'outra',status:'READ'}]};}});
+ assert.deepEqual(await c.messageStatuses('m1'),['DELIVERY_ACK']);
+ assert.equal(calls[0].url,'https://evo.test/chat/findStatusMessage/Atendimento');assert.deepEqual(calls[0].body,{where:{id:'m1'}});
+ assert.equal(bestStatus(['READ','SERVER_ACK','DELIVERY_ACK']),'read');assert.equal(bestStatus(['PENDING','x']),null);assert.equal(bestStatus([]),null);
+});
+test('entrega: evolui, não regride, respeita o intervalo e zera no reenvio',async t=>{
+ const data=await mkdtemp(join(tmpdir(),'maker-delivery-')),db=await createDatabase({data});t.after(async()=>{await db.close();await rm(data,{recursive:true,force:true});});
+ let time=Date.parse('2026-12-24T12:00:00Z');const clock=()=>new Date(time),at=clock().toISOString();
+ await db.transaction(async()=>{
+  await db.run("INSERT INTO users(id,email,name,password,role) VALUES(1,'a@x.test','Dono','h','admin')");
+  await db.run("INSERT INTO families(id,name,created) VALUES(1,'F','x')");
+  await db.run("INSERT INTO broadcasts(id,author_id,body,audience,created) VALUES('b',1,'Oi','selected',?)",at);
+  await db.run("INSERT INTO broadcast_deliveries(id,broadcast_id,user_id,whatsapp,status,available_at,provider_message_id,created,updated) VALUES('d','b',1,'5564999990002','sent',?,'m1',?,?)",at,at,at);
+  await db.run("INSERT INTO whatsapp_outbox(id,dedupe_key,family_id,kind,status,available_at,provider_message_id,created,updated) VALUES('o','k',1,'report','sent',?,'m2',?,?)",at,at,at);
+ });
+ let reply=[],calls=0,down=false;const client={messageStatuses:async()=>{calls++;if(down)throw new EvolutionError('fora');return reply;}};
+ const tracker=createDeliveryTracker({db,client,enabled:()=>true,clock}),get=()=>db.one("SELECT * FROM broadcast_deliveries WHERE id='d'");
+ await tracker.tick();assert.equal(calls,2);assert.equal((await get()).delivery_status,null);assert.ok((await get()).delivery_checked_at);
+ await tracker.tick();assert.equal(calls,2);
+ time+=61000;reply=['DELIVERY_ACK'];await tracker.tick();assert.equal((await get()).delivery_status,'delivered');assert.equal((await get()).updated,at);
+ assert.equal((await db.one("SELECT delivery_status s FROM whatsapp_outbox WHERE id='o'")).s,'delivered');
+ time+=61000;reply=['SERVER_ACK'];await tracker.tick();assert.equal((await get()).delivery_status,'delivered');
+ time+=61000;down=true;await tracker.tick();assert.equal((await get()).delivery_status,'delivered');down=false;
+ time+=2*3600000;reply=['READ'];await tracker.tick();assert.equal((await get()).delivery_status,'read');
+ const n=calls;time+=3600000;await tracker.tick();assert.equal(calls,n);
+ await db.transaction(()=>db.run("UPDATE broadcast_deliveries SET status='needs_review' WHERE id='d'"));
+ const b=createBroadcasts({db,storage:{},evolution:{configured:true},env:{}});await b.retry({id:1,role:'admin'},'d',true);
+ const again=await get();assert.equal(again.delivery_status,null);assert.equal(again.provider_message_id,null);
+ assert.ok('delivery_status' in (await b.overview({id:1,role:'admin'})).history[0].deliveries[0]);
+});

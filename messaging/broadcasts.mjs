@@ -25,7 +25,7 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
   const d=await db.withRequest(()=>db.snapshot({
    people:{sql:recipientsSQL},
    broadcasts:{sql:'SELECT b.id,b.body,b.audience,b.media_name,b.media_kind,b.created,u.name author FROM broadcasts b JOIN users u ON u.id=b.author_id ORDER BY b.created DESC LIMIT 60'},
-   deliveries:{sql:'SELECT d.id,d.broadcast_id,d.status,d.last_error,d.updated,u.name,f.name family FROM broadcast_deliveries d JOIN users u ON u.id=d.user_id LEFT JOIN families f ON f.id=d.family_id WHERE d.broadcast_id IN (SELECT id FROM broadcasts ORDER BY created DESC LIMIT 60) ORDER BY f.name,u.name'}
+   deliveries:{sql:'SELECT d.id,d.broadcast_id,d.status,d.last_error,d.delivery_status,d.updated,u.name,f.name family FROM broadcast_deliveries d JOIN users u ON u.id=d.user_id LEFT JOIN families f ON f.id=d.family_id WHERE d.broadcast_id IN (SELECT id FROM broadcasts ORDER BY created DESC LIMIT 60) ORDER BY f.name,u.name'}
   }));
   const recipients=d.people.map(p=>({id:p.id,name:p.name,familyId:p.family_id,family:p.family,primary:Boolean(Number(p.is_primary)),whatsappEnding:whatsappNumber(p.whatsapp)?.slice(-4)||null}));
   const history=d.broadcasts.map(b=>{const list=d.deliveries.filter(x=>x.broadcast_id===b.id).map(({broadcast_id,...x})=>x);return {...b,counts:Object.fromEntries(statusOrder.map(s=>[s,list.filter(x=>x.status===s).length])),deliveries:list};});
@@ -79,7 +79,7 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
   return {queued:targets.size};
  }
  async function retry(u,id,confirmed){await need(u);if(confirmed!==true)fail('Confirme que verificou o envio na Evolution.');
-  await db.transaction(async()=>{const j=await db.one('SELECT status FROM broadcast_deliveries WHERE id=?',String(id));if(!j||!['failed','needs_review'].includes(j.status))fail('Mensagem indisponível para nova tentativa.');await db.run("UPDATE broadcast_deliveries SET status='pending',available_at=?,last_error=NULL,updated=? WHERE id=?",stamp(),stamp(),String(id));await db.run('INSERT INTO audit_log(user_id,action,target,created) VALUES(?,?,?,?)',u.id,'broadcast.retry',String(id),stamp());});return {ok:true};}
+  await db.transaction(async()=>{const j=await db.one('SELECT status FROM broadcast_deliveries WHERE id=?',String(id));if(!j||!['failed','needs_review'].includes(j.status))fail('Mensagem indisponível para nova tentativa.');await db.run("UPDATE broadcast_deliveries SET status='pending',available_at=?,last_error=NULL,provider_message_id=NULL,delivery_status=NULL,delivery_checked_at=NULL,updated=? WHERE id=?",stamp(),stamp(),String(id));await db.run('INSERT INTO audit_log(user_id,action,target,created) VALUES(?,?,?,?)',u.id,'broadcast.retry',String(id),stamp());});return {ok:true};}
  async function cancel(u,id){await need(u);const r=await db.transaction(async()=>{const r=await db.run("UPDATE broadcast_deliveries SET status='cancelled',updated=? WHERE broadcast_id=? AND status='pending'",stamp(),String(id));await db.run('INSERT INTO audit_log(user_id,action,target,created) VALUES(?,?,?,?)',u.id,'broadcast.cancel',String(id),stamp());return r;});return {cancelled:Number(r.changes)||0};}
  async function tick(){if(running||!enabled())return;running=true;try{
   await db.transaction(()=>db.run("UPDATE broadcast_deliveries SET status='needs_review',last_error='Envio interrompido. Confira na Evolution antes de reenviar.',updated=? WHERE status='sending' AND updated<?",stamp(),new Date(clock().getTime()-300000).toISOString()));

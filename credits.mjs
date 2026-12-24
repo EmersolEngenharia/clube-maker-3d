@@ -44,7 +44,7 @@ export function createCredits({db,fail,str,integer}){
  async function ensure(fid,cents,{exclude=null}={}){
   if(!(cents>0))return;
   const b=await balance(fid,{exclude});
-  if(b.available<cents)fail(`Créditos insuficientes: este pedido custa ${money(cents)} e sua família tem ${money(Math.max(0,b.available))} disponíveis. Adicione ${money(cents-Math.max(0,b.available))} em Meus créditos para continuar.`,402);
+  if(b.available<cents)fail(`Créditos insuficientes: este pedido custa ${money(cents)} e sua família tem ${money(b.available)} disponíveis. Adicione ${money(cents-b.available)} em Meus créditos para continuar.`,402);
  }
  // Deixa o débito do pedido igual ao valor devido: debita ao concluir, estorna ao isentar,
  // cancelar ou reduzir o valor. Pode ser chamado de novo sem repetir lançamentos.
