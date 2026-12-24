@@ -7,7 +7,7 @@
  */
 export const methods=['pix_recurring','card_recurring','card_installments','pix_cash'];
 export const recurring=method=>['pix_recurring','card_recurring'].includes(method);
-export class ProviderError extends Error{constructor(message,status=502,{uncertain=false}={}){super(message);this.status=status;this.uncertain=uncertain;}}
+export class ProviderError extends Error{constructor(message,status=502,{uncertain=false,reason}={}){super(message);this.status=status;this.uncertain=uncertain;if(reason)this.reason=reason;}}
 export function cents(value){const text=String(value??'');if(!/^\d+(?:\.\d{1,2})?$/.test(text))return undefined;const [whole,decimal='']=text.split('.'),n=Number(whole)*100+Number(decimal.padEnd(2,'0'));return Number.isSafeInteger(n)&&n>0?n:undefined;}
 export function checkoutURL(value){if(!value)return undefined;try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&(u.hostname==='asaas.com'||u.hostname.endsWith('.asaas.com'))?u.href:undefined;}catch{return undefined;}}
 export class ManualProvider{

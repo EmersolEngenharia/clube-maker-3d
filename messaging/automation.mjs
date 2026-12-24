@@ -3,7 +3,7 @@ import {localDate} from '../quota.mjs';
 import {isAdmin,canFinance} from '../permissions.mjs';
 import {EvolutionClient,whatsappNumber,payerDocument} from './evolution.mjs';
 import {familyReport,previousMonth} from './reports.mjs';
-import {checkoutURL} from '../payments/provider.mjs';
+import {ProviderError,checkoutURL} from '../payments/provider.mjs';
 const money=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100);
 // The sentence that accompanies the Asaas link. PIX stays the wording of today's automatic charges.
 export function paymentPhrase(method,installments){
@@ -17,6 +17,17 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  const enabled=()=>env.WHATSAPP_AUTOMATION_ENABLED==='true'&&client.configured;
  const stamp=()=>clock().toISOString(),day=()=>localDate(clock()),hour=()=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(clock()));
  let running=false;
+ // A consulta roda a cada minuto e uma falha isolada se resolve sozinha: o aviso só aparece depois de FAILURE_LIMIT
+ // ciclos seguidos com erro, com motivo e horário, e some quando a consulta volta a funcionar.
+ const FAILURE_LIMIT=3,failureNote='Falha na automação',failures=new Map();
+ async function failed(fid,e){
+  const reason=e instanceof ProviderError?e.reason||e.message:'erro interno do portal',n=(failures.get(fid)||0)+1;failures.set(fid,n);
+  console.error(`Automação da família ${fid}: falha ${n} seguida: ${reason}`+(e instanceof ProviderError?'':` (${e?.code||e?.name||'Error'})`));
+  if(n<FAILURE_LIMIT)return;
+  const at=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(clock());
+  await block(fid,`${failureNote} em ${at}: ${String(reason).replace(/\.$/,'')}. O portal tenta de novo a cada minuto. Se o aviso continuar, confira a integração e as cobranças.`.slice(0,600));
+ }
+ async function recovered(a){failures.delete(a.family_id);if(String(a.last_error||'').startsWith(failureNote))await db.transaction(()=>db.run("UPDATE family_automation SET last_error=NULL,updated=? WHERE family_id=? AND last_error LIKE ?",stamp(),a.family_id,failureNote+'%'));}
  async function seed(){await db.run("INSERT INTO family_automation(family_id,primary_guardian_id,created,updated) SELECT f.id,(SELECT MIN(u.id) FROM users u WHERE u.family_id=f.id AND u.role IN ('guardian','admin')),?,? FROM families f WHERE NOT EXISTS(SELECT 1 FROM family_automation a WHERE a.family_id=f.id)",stamp(),stamp());await db.run("UPDATE family_automation SET primary_guardian_id=(SELECT MIN(u.id) FROM users u WHERE u.family_id=family_automation.family_id AND u.role IN ('guardian','admin')) WHERE primary_guardian_id IS NULL");}
  async function recipient(fid){return db.one("SELECT u.id,u.name,u.email,u.family_id,c.whatsapp FROM family_automation a JOIN users u ON u.id=a.primary_guardian_id AND u.family_id=a.family_id AND u.role IN ('guardian','admin') LEFT JOIN guardian_contacts c ON c.user_id=u.id WHERE a.family_id=?",fid);}
  async function enqueue({key,fid,kind,contract=null,charge=null,due=null,period=null,at=stamp()}){await db.run("INSERT INTO whatsapp_outbox(id,dedupe_key,family_id,kind,contract_id,charge_id,due_date,report_period,available_at,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING",randomUUID(),key,fid,kind,contract,charge,due,period,at,stamp(),stamp());}
@@ -97,7 +108,7 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
   await db.transaction(async()=>{await seed();await db.run("UPDATE whatsapp_outbox SET status='needs_review',last_error='Envio interrompido. Confira na Evolution antes de reenviar.',updated=? WHERE status='sending' AND updated<?",stamp(),new Date(clock().getTime()-300000).toISOString());});
   const account=await db.withRequest(()=>db.one('SELECT id,name,email,role FROM users WHERE role=\'admin\' ORDER BY id LIMIT 1'));const ready=account&&(await billing.diagnostic(account)).configured;
   const families=await db.withRequest(()=>db.all('SELECT a.*,f.plan,f.created family_created FROM family_automation a JOIN families f ON f.id=a.family_id ORDER BY a.family_id'));
-  for(const a of families){try{if(a.billing_enabled&&ready){if(['new','blocked'].includes(a.state))await createInitial(a);else if(a.state==='linked')await scanInvoices(a);}if(a.reports_enabled&&a.family_created<day().slice(0,7)+'-01'&&(day().slice(8)>'01'||hour()>=9))await db.transaction(()=>enqueue({key:'report:'+a.family_id+':'+previousMonth(day()),fid:a.family_id,kind:'report',period:previousMonth(day())}));}catch{await block(a.family_id,'Falha na automação. Confira a integração e as cobranças antes de repetir.');}}
+  for(const a of families){try{if(a.billing_enabled&&ready){if(['new','blocked'].includes(a.state))await createInitial(a);else if(a.state==='linked')await scanInvoices(a);}if(a.reports_enabled&&a.family_created<day().slice(0,7)+'-01'&&(day().slice(8)>'01'||hour()>=9))await db.transaction(()=>enqueue({key:'report:'+a.family_id+':'+previousMonth(day()),fid:a.family_id,kind:'report',period:previousMonth(day())}));if(ready||!a.billing_enabled)await recovered(a);}catch(e){await failed(a.family_id,e);}}
   // Check connection before claiming messages. Offline instances do not consume jobs.
   let connected=false;try{connected=(await client.diagnostic()).connected;}catch{}if(!connected)return;
   const jobs=await db.withRequest(()=>db.all("SELECT * FROM whatsapp_outbox WHERE status='pending' AND available_at<=? ORDER BY created,id LIMIT 20",stamp()));

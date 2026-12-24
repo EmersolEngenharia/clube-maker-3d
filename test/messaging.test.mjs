@@ -7,6 +7,8 @@ import {createDatabase} from '../db.mjs';
 import {createBilling} from '../payments/billing.mjs';
 import {createAutomation,paymentPhrase} from '../messaging/automation.mjs';
 import {EvolutionClient,whatsappNumber,payerDocument,EvolutionError} from '../messaging/evolution.mjs';
+import {ProviderError} from '../payments/provider.mjs';
+import {AsaasProvider} from '../payments/asaas.mjs';
 import {familyReport,previousMonth} from '../messaging/reports.mjs';
 const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});},str=(v)=>v,integer=(v)=>v;
 async function fixture(t,{annual=false,uncertain=false}={}){
@@ -15,11 +17,11 @@ async function fixture(t,{annual=false,uncertain=false}={}){
  const sent=[],created=[],invoices=[];let date=new Date('2026-10-31T13:00:00Z'),sendFail=uncertain;
  const provider={id:'asaas',createCharge:async input=>{created.push(input);const p={id:'pay_first',externalReference:input.subscriptionId,invoiceUrl:'https://www.asaas.com/i/first',dueDate:'2026-10-31',status:'PENDING',value:input.amountCents/100};invoices.push(p);return {gatewayChargeId:p.id,checkoutUrl:p.invoiceUrl,...(annual?{}:{gatewaySubscriptionId:'sub_1'})};}};
  const evo={configured:true,diagnostic:async()=>({connected:true}),sendText:async(number,text)=>{if(sendFail)throw new EvolutionError('lost',{uncertain:true});sent.push({number,text});return {messageId:'msg_'+sent.length};}};
- const asaas={call:async path=>path.startsWith('/subscriptions/')?{data:invoices,hasMore:false}:invoices.find(p=>path.endsWith('/'+p.id))};
+ let asaasError=null;const asaas={call:async path=>{if(asaasError)throw asaasError;return path.startsWith('/subscriptions/')?{data:invoices,hasMore:false}:invoices.find(p=>path.endsWith('/'+p.id));}};
  let automation;const billing=createBilling({db,fail,str,integer,config:async()=>({monthly:15000,annual:150000}),provider,env:{ASAAS_ENV:'sandbox'},onCharge:c=>automation.onCharge(c)});
  automation=createAutomation({db,billing,asaas,evolution:evo,env:{WHATSAPP_AUTOMATION_ENABLED:'true',PUBLIC_ORIGIN:'https://maker.test'},clock:()=>date,fail});
  await db.transaction(()=>automation.enrolled(1,2,{document:'52998224725',whatsapp:'64999991234',plan:annual?'annual':'monthly',installments:12}));
- return {db,billing,automation,created,sent,invoices,at:v=>{date=new Date(v);},unfail:()=>sendFail=false,admin:{id:1,role:'admin'},guardian:{id:2,role:'guardian',family_id:1}};
+ return {db,billing,automation,created,sent,invoices,at:v=>{date=new Date(v);},unfail:()=>sendFail=false,asaasFails:e=>{asaasError=e;},admin:{id:1,role:'admin'},guardian:{id:2,role:'guardian',family_id:1}};
 }
 test('a frase do link acompanha PIX ou cartão, e 1× não anuncia parcelas',()=>{
  assert.equal(paymentPhrase('pix_cash'),'Pague por PIX com segurança pelo Asaas');
@@ -73,4 +75,22 @@ test('créditos avulsos pagos no valor da mensalidade seguram o aviso de vencida
  f.at('2026-11-01T12:00:00Z');await f.automation.tick();await f.automation.tick();
  assert.equal(f.sent.filter(s=>s.text.includes('venceu ontem')).length,0);
  assert.match((await f.automation.settings(f.admin,1)).lastError,/Créditos avulsos pagos cobrem a mensalidade/);
+});
+test('falha passageira do Asaas não vira aviso; falha seguida mostra o motivo e some quando volta',async t=>{
+ const f=await fixture(t),note=async()=>(await f.automation.settings(f.admin,1)).lastError||null;t.mock.method(console,'error',()=>{});
+ await f.automation.tick();const slow=new ProviderError('Não foi possível confirmar.',502,{reason:'o Asaas não respondeu em 12 segundos'});
+ f.asaasFails(slow);await f.automation.tick();await f.automation.tick();assert.equal(await note(),null);
+ f.asaasFails(null);await f.automation.tick();f.asaasFails(slow);await f.automation.tick();await f.automation.tick();assert.equal(await note(),null,'um sucesso zera a contagem');
+ await f.automation.tick();assert.match(await note(),/^Falha na automação em 31\/10,? 10:00: o Asaas não respondeu em 12 segundos\. O portal tenta de novo/);
+ f.asaasFails(new Error('segredo interno'));await f.automation.tick();assert.match(await note(),/erro interno do portal/);assert.doesNotMatch(await note(),/segredo/);
+ f.asaasFails(null);await f.automation.tick();assert.equal(await note(),null);
+ // O aviso gravado pela versão anterior também some; outros avisos ficam.
+ const put=v=>f.db.transaction(()=>f.db.run('UPDATE family_automation SET last_error=? WHERE family_id=1',v));
+ await put('Falha na automação. Confira a integração e as cobranças antes de repetir.');await f.automation.tick();assert.equal(await note(),null);
+ await put('Créditos avulsos pagos cobrem a mensalidade em aberto');await f.automation.tick();assert.match(await note(),/Créditos avulsos/);
+});
+test('Asaas informa se a consulta expirou ou ficou sem conexão',async()=>{
+ const call=name=>new AsaasProvider({key:'k',environment:'sandbox',fetchImpl:async()=>{throw Object.assign(new Error('x'),{name});}}).call('/payments/1');
+ await assert.rejects(call('TimeoutError'),e=>e.reason==='o Asaas não respondeu em 12 segundos'&&e.uncertain===false);
+ await assert.rejects(call('TypeError'),e=>e.reason==='sem conexão com o Asaas');
 });
