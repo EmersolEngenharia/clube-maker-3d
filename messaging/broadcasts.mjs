@@ -16,7 +16,7 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
  const client=evolution||new EvolutionClient({url:env.EVOLUTION_URL,key:env.EVOLUTION_API_KEY,instance:env.EVOLUTION_INSTANCE});
  const enabled=()=>env.WHATSAPP_AUTOMATION_ENABLED==='true'&&client.configured;
  const stamp=()=>clock().toISOString();
- let running=false;
+ let running=false,prepareQuotes=null;
  // Only the club owner (the first administrator account) may send announcements; delegated team admins may not.
  async function owner(u){if(!u||u.role!=='admin')return false;const first=await db.withRequest(()=>db.one("SELECT MIN(id) AS id FROM users WHERE role='admin'"));return Number(first?.id)===Number(u.id);}
  async function need(u){if(!u)fail('Entre na sua conta para continuar.',401);if(!await owner(u))fail('Comunicados são exclusivos do administrador do clube.',403);}
@@ -65,6 +65,19 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
   });
   return {queued:1};
  }
+ // Orçamentos da família: uma única entrega pendente, que espera um pouco para juntar os próximos.
+ async function queueQuotes({authorId,familyId,text,waitMinutes}){
+  const at=new Date(clock().getTime()+waitMinutes*60000).toISOString();
+  return db.transaction(async()=>{
+   const waiting=await db.one("SELECT id,broadcast_id FROM broadcast_deliveries WHERE family_id=? AND status='pending' AND broadcast_id LIKE 'quotes-%' LIMIT 1",familyId);
+   if(waiting){await db.run('UPDATE broadcasts SET body=? WHERE id=?',text,waiting.broadcast_id);await db.run('UPDATE broadcast_deliveries SET available_at=?,updated=? WHERE id=?',at,stamp(),waiting.id);return {queued:1};}
+   const target=(await db.all(recipientsSQL)).find(p=>Number(p.family_id)===Number(familyId)&&Number(p.is_primary)&&whatsappNumber(p.whatsapp));if(!target)return {queued:0};
+   const id='quotes-'+randomUUID();
+   await db.run('INSERT INTO broadcasts(id,author_id,body,audience,created) VALUES(?,?,?,?,?)',id,authorId,text,'selected',stamp());
+   await db.run('INSERT INTO broadcast_deliveries(id,broadcast_id,user_id,family_id,whatsapp,available_at,created,updated) VALUES(?,?,?,?,?,?,?,?)',randomUUID(),id,target.id,target.family_id,whatsappNumber(target.whatsapp),at,stamp(),stamp());
+   return {queued:1};
+  });
+ }
  // Automatic notices for the team (new bookings, payments, printer events): every team member with a WhatsApp
  // on file, plus the extra numbers set in the calendar settings. Each number gets its own entry in this queue.
  async function notifyTeam({authorId,text,numbers=[]}){
@@ -89,7 +102,13 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
   const files=new Map();let first=true;
   for(const job of jobs){
    if(!first)await pause(3000);first=false;
-   const claimed=await db.transaction(()=>db.run("UPDATE broadcast_deliveries SET status='sending',attempts=attempts+1,updated=? WHERE id=? AND status='pending'",stamp(),job.id));if(!Number(claimed.changes))continue;
+   if(prepareQuotes&&job.broadcast_id.startsWith('quotes-')){
+    let body=job.body;try{body=await prepareQuotes(job.family_id);}catch{console.error('Falha ao montar a mensagem de orçamentos; segue o texto da fila.');}
+    if(body===null){await db.transaction(()=>db.run("UPDATE broadcast_deliveries SET status='cancelled',last_error='Nenhum orçamento aguardava aprovação na hora do envio.',updated=? WHERE id=? AND status='pending' AND available_at<=?",stamp(),job.id,stamp()));continue;}
+    job.body=body;
+   }
+   // Um orçamento novo durante o preparo adia a entrega: ela volta na próxima rodada, já com ele.
+   const claimed=await db.transaction(async()=>{const r=await db.run("UPDATE broadcast_deliveries SET status='sending',attempts=attempts+1,updated=? WHERE id=? AND status='pending' AND available_at<=?",stamp(),job.id,stamp());if(Number(r.changes)&&job.broadcast_id.startsWith('quotes-'))await db.run('UPDATE broadcasts SET body=? WHERE id=?',job.body,job.broadcast_id);return r;});if(!Number(claimed.changes))continue;
    const text=job.body.replaceAll('{nome}',firstName(job.name));
    try{let sent;
     if(job.media_key){if(!files.has(job.media_key))files.set(job.media_key,(await storage.get(job.media_key)).toString('base64'));sent=await client.sendMedia(job.whatsapp,{kind:job.media_kind,mime:job.media_mime,name:job.media_name,data:files.get(job.media_key),caption:text});}
@@ -98,5 +117,5 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
    catch(e){await db.transaction(()=>db.run('UPDATE broadcast_deliveries SET status=?,last_error=?,updated=? WHERE id=?',e.uncertain?'needs_review':'failed',e.uncertain?'Envio não confirmado. Confira a Evolution antes de reenviar.':'Envio recusado. Confira o contato, o arquivo e a instância.',stamp(),job.id));}
   }
  }finally{running=false;}}
- return {owner,overview,create,notifyFamily,notifyTeam,retry,cancel,tick,enabled};
+ return {owner,overview,create,queueQuotes,usePrepare:fn=>{prepareQuotes=fn;},notifyFamily,notifyTeam,retry,cancel,tick,enabled};
 }

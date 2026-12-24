@@ -75,6 +75,16 @@ interrompidos há mais de cinco minutos também exigem revisão. O financeiro po
 recolocar na fila após confirmar que não houve envio na instância. Consultas
 falhas ao Asaas não criam um pagamento nem enviam um link sem validação.
 
+## Orçamentos em uma mensagem só
+
+`messaging/quotes.mjs`: um orçamento pronto espera 10 min na fila de comunicados; outro
+orçamento da mesma família reinicia a espera. Na hora do envio, a mensagem lista todos os
+pedidos em aprovação. Se faltar saldo, gera um PIX de créditos no valor da mensalidade
+configurada, ou no valor que falta se for maior, com vencimento em 3 dias, e oferece
+`/?creditos=<centavos>` para outro valor. Escolher outro valor cancela o PIX automático.
+Sem Asaas, sem CPF/CNPJ, com cobrança pausada ou em condição especial, vai só o link do
+portal. O pagamento não aprova pedidos: a confirmação lista os que faltam aprovar.
+
 ## Confirmação de entrega
 
 `messaging/delivery.mjs` consulta `/chat/findStatusMessage` da Evolution e grava

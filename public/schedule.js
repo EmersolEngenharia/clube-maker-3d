@@ -1,5 +1,5 @@
 // Agenda da impressora: calendar with free and busy times, self-service booking, team validation and live printer status.
-const schedDeep={pedido:new URLSearchParams(location.search).get('pedido'),agenda:new URLSearchParams(location.search).get('agenda')};
+const schedDeep={pedido:new URLSearchParams(location.search).get('pedido'),agenda:new URLSearchParams(location.search).get('agenda'),creditos:new URLSearchParams(location.search).get('creditos')};
 const schedPad=n=>String(n).padStart(2,'0');
 const schedDay=d=>`${d.getFullYear()}-${schedPad(d.getMonth()+1)}-${schedPad(d.getDate())}`;
 const schedInput=ms=>{const d=new Date(ms);return `${schedDay(d)}T${schedPad(d.getHours())}:${schedPad(d.getMinutes())}`;};
@@ -174,11 +174,12 @@ function scheduleProjectCard(p){
  if(team&&s.chargeError)actions+=btn('Emitir cobrança','booking-charge','secondary small',`data-id="${p.id}"`);
  return `<div class="card schedule-card ${open&&!s.validated?'attention':''}"><span class="eyebrow">AGENDA DA IMPRESSORA · ${esc(state_.toUpperCase())}</span><h2>${schedWhen(s.start)} <small>até ${schedTime(s.end)}</small></h2>${s.filaments.length?`<p>${s.filaments.map(f=>`${f.grams} g de ${esc(f.material)} ${esc(f.color)}`).join(' + ')}</p>`:''}${s.selfService&&['ready','picked','completed'].includes(p.status)&&s.estMinutes?`<p class="muted">Agendado com ${schedSpan(s.estMinutes)} e ${s.estGrams} g; o custo final usa o consumo real.</p>`:''}${s.chargeError?`<p class="error-inline">Cobrança não emitida: ${esc(s.chargeError)}</p>`:''}<div class="row">${actions}<button class="text-btn" data-nav="schedule">Ver a agenda ${icon('arrow')}</button></div></div>`;
 }
-// Links sent by WhatsApp: /?pedido=12 opens the order, /?agenda=1 opens the calendar.
+// Links sent by WhatsApp: /?pedido=12 opens the order, /?agenda=1 opens the calendar, /?creditos=8342 opens the credit PIX with R$ 83,42.
 async function scheduleDeepLink(){
- const {pedido,agenda}=schedDeep;schedDeep.pedido=schedDeep.agenda=null;if(!pedido&&!agenda)return;
+ const {pedido,agenda,creditos}=schedDeep;schedDeep.pedido=schedDeep.agenda=schedDeep.creditos=null;if(!pedido&&!agenda&&!creditos)return;
  history.replaceState(null,'','/');
  if(pedido&&/^\d+$/.test(pedido)){try{await openProject(Number(pedido));}catch{toast('Não foi possível abrir este pedido.');}}
+ else if(creditos&&/^\d{3,8}$/.test(creditos)&&guardianUser()&&state.data.family){state.page='balance';await refresh({navigate:true});creditAddModal(null,Number(creditos));}
  else if(agenda){state.page='schedule';await refresh({navigate:true});}
 }
 document.addEventListener('click',e=>{

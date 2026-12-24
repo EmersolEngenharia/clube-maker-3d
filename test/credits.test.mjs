@@ -37,8 +37,8 @@ test('créditos: saldo insuficiente bloqueia, reserva na aprovação, débito ao
  async function quoted(name,minutes=120,grams=100){const p=await guardian('/projects',{name,description:'Peça',participant:'Ana',kind:'idea',size:'Pequeno',color:'Azul',quantity:1});await guardian(`/projects/${p.id}/submit`,{});await admin(`/projects/${p.id}/quote`,{minutes,grams,material:'PLA',note:'Pronta.'});return {id:p.id,view:await guardian(`/projects/${p.id}`)};}
  const a=await quoted('Chaveiro');
  assert.equal(a.view.quote.included,0);assert.equal(a.view.quote.total,2200);assert.equal(a.view.quote.credits,0);assert.equal(a.view.quote.creditsAfter,-2200);
- const notice=async id=>(await admin('/messages')).history.find(h=>h.body.includes('?pedido='+id)&&h.body.includes('orçamento do pedido')).body;
- assert.match(await notice(a.id),/Para aprovar, faltam R\$\s?22,00 em créditos: o pedido custa R\$\s?22,00 e a família tem R\$\s?0,00/);
+ const notices=async()=>(await admin('/messages')).history.filter(h=>h.id.startsWith('quotes-'));
+ let queued=await notices();assert.equal(queued.length,1);assert.equal(queued[0].counts.pending,1);assert.match(queued[0].body,/Faltam R\$\s?22,00/);
  const blocked=await guardian(`/projects/${a.id}/approve`,{total:a.view.quote.total,included:0},402);
  assert.match(blocked.error,/Créditos insuficientes.*R\$\s?22,00.*Adicione/);
  await admin(`/projects/${a.id}/approvefamily`,{confirmed:true,total:2200,included:0},402);
@@ -73,7 +73,7 @@ test('créditos: saldo insuficiente bloqueia, reserva na aprovação, débito ao
 
  // Isentar depois de concluir devolve o débito, sem duplicar nas chamadas seguintes.
  const b=await quoted('Presente',60,50);
- assert.doesNotMatch(await notice(b.id),/faltam/);assert.match(await notice(b.id),/disponível agora/);
+ queued=await notices();assert.equal(queued.length,1);assert.ok(queued[0].body.includes('?pedido='+b.id));assert.doesNotMatch(queued[0].body,/Faltam/);assert.match(queued[0].body,/Seus créditos cobrem/);
  await guardian(`/projects/${b.id}/approve`,{total:b.view.quote.total,included:0});
  await admin(`/projects/${b.id}/finish`,{minutes:60,grams:50});
  assert.equal((await guardian('/billing/credits')).balance,12800);
