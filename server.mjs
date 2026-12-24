@@ -5,6 +5,7 @@ import {createFeatures} from './features.mjs';
 import {isTeam,isAdmin,canFinance,canOperate} from './permissions.mjs';
 import {createQuota,computeQuota} from './quota.mjs';
 import {createAutomation} from './messaging/automation.mjs';
+import {createDeliveryTracker} from './messaging/delivery.mjs';
 import {createBroadcasts,mediaType} from './messaging/broadcasts.mjs';
 import {EvolutionClient} from './messaging/evolution.mjs';
 import {AsaasProvider} from './payments/asaas.mjs';
@@ -443,6 +444,8 @@ const gallery=createGallery({db,storage,fail,str,integer,num,body,json,event,mod
 const automationTimer=setInterval(()=>automation.tick().catch(()=>console.error('Falha no ciclo de automação WhatsApp.')),60000);automationTimer.unref();
 const broadcasts=createBroadcasts({db,storage,fail,evolution});
 const broadcastTimer=setInterval(()=>broadcasts.tick().catch(()=>console.error('Falha no envio de comunicados.')),20000);broadcastTimer.unref();
+const deliveries=createDeliveryTracker({db,client:evolution,enabled:broadcasts.enabled});
+const deliveryTimer=setInterval(()=>deliveries.tick().catch(()=>console.error('Falha ao conferir entregas do WhatsApp.')),60000);deliveryTimer.unref();
 const terms=createTerms({db,fail,str,body,json,config,broadcasts});
 await db.transaction(()=>terms.seed());
 const schedule=createSchedule({db,quota,billing,credits,broadcasts,config,fail,str,num,integer,body,json,event,requireTerms:fid=>terms.require(fid)});
@@ -491,4 +494,4 @@ const server=http.createServer(async(req,res)=>{
 });
 server.listen(Number(process.env.PORT||3000),process.env.HOST||'127.0.0.1',()=>console.log(`Clube Maker 3D disponível em http://${process.env.HOST||'127.0.0.1'}:${process.env.PORT||3000}`));
 
-for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{clearInterval(automationTimer);clearInterval(broadcastTimer);clearInterval(scheduleTimer);clearInterval(haTimer);server.close(async()=>{await db.close();process.exit(0);});});
+for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{clearInterval(automationTimer);clearInterval(broadcastTimer);clearInterval(deliveryTimer);clearInterval(scheduleTimer);clearInterval(haTimer);server.close(async()=>{await db.close();process.exit(0);});});
