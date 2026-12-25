@@ -89,5 +89,5 @@ export function createGallery({db,storage,fail,str,integer,num,body,json,event,m
   const g=await one("SELECT * FROM gallery_items WHERE id=? AND status='published' AND url IS NOT NULL",Number(id));if(!g)fail('Esta peça não está mais disponível na vitrine.',404);
   return {link:parseModelLink(g.url),title:g.title,author:g.author,license:g.license,checkedBy:g.license_checked_by,checkedAt:g.license_checked_at,image:g.site_image_key?{bytes:await storage.get(g.site_image_key),mime:g.site_image_mime}:null};
  }
- return {route,forOrder,projectItem:id=>one('SELECT id,status,maker FROM gallery_items WHERE project_id=?',id)};
+ return {route,forOrder,projectSpec:id=>({sql:'SELECT id,status,maker FROM gallery_items WHERE project_id=?',params:[id]})};
 }

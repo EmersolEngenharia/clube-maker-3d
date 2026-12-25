@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {gzipSync,brotliCompressSync,constants as zlibConstants} from 'node:zlib';
 import {createFeatures} from './features.mjs';
 import {isTeam,isAdmin,canFinance,canOperate} from './permissions.mjs';
-import {createQuota,computeQuota} from './quota.mjs';
+import {createQuota,computeQuota,familyOfProject} from './quota.mjs';
 import {createAutomation} from './messaging/automation.mjs';
 import {createQuoteNotices} from './messaging/quotes.mjs';
 import {createDeliveryTracker} from './messaging/delivery.mjs';
@@ -54,15 +54,30 @@ const attempts=new Map();
 function rate(req){const key=process.env.TRUST_PROXY==='1'?(req.headers['x-real-ip']||req.socket.remoteAddress):req.socket.remoteAddress;let v=attempts.get(key);if(!v||v.until<Date.now()){v={n:0,until:Date.now()+600000};attempts.set(key,v);}if(++v.n>35)fail('Muitas tentativas. Aguarde 10 minutos.',429);}
 const MAX_MODEL_BYTES=25*1024*1024,MAX_FILE_BODY=Math.ceil(MAX_MODEL_BYTES*4/3)+1024*1024;
 async function body(req){if(req.parsedBody!==undefined)return req.parsedBody;const isModelUpload=/^\/api\/projects\/\d+\/file(?:\?|$)/.test(req.url||''),maxBody=isModelUpload?MAX_FILE_BODY:15*1024*1024;let chunks=[],length=0;for await(const chunk of req){length+=chunk.length;if(length>maxBody)fail(isModelUpload?'O arquivo deve ter no máximo 25 MB.':'O envio deve ter no máximo 10 MB.',413);chunks.push(chunk);}try{const parsed=JSON.parse(Buffer.concat(chunks).toString()||'{}');if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))fail('Dados inválidos.');return req.parsedBody=parsed;}catch{fail('Dados inválidos.');}}
-async function user(req){const token=readCookie(req,'maker_session');return token?(await one("SELECT u.id,u.email,u.name,u.role,u.family_id,t.user_id is_staff,(SELECT access_role FROM team_permissions WHERE user_id=u.id AND t.user_id IS NOT NULL) team_role,(SELECT whatsapp FROM guardian_contacts WHERE user_id=u.id) whatsapp,COALESCE(p.theme,'atelier') theme,COALESCE(p.avatar,'robot') avatar,COALESCE(p.experience,'guided') experience,CASE WHEN p.photo_key IS NOT NULL THEN 1 ELSE 0 END has_photo FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN team_members t ON t.user_id=u.id LEFT JOIN user_preferences p ON p.user_id=u.id WHERE s.token=? AND s.expires>?",hash(token),Date.now())):null;}
+// A sessão de quem está navegando fica em memória por alguns segundos: sem isso, toda leitura começava com uma ida
+// extra ao banco. Só vale para leituras (GET); quem grava sempre confere a sessão no banco. Qualquer gravação
+// confirmada esvazia a memória (saída, troca de função, perfil), e uma consulta que começou antes dela não volta a entrar.
+const SESSION_MS=30000,sessions=new Map();let sessionEpoch=0;db.onWrite(()=>{sessionEpoch++;sessions.clear();});
+async function user(req){
+ const token=readCookie(req,'maker_session');if(!token)return null;
+ const key=hash(token),reading=['GET','HEAD'].includes(req.method),hit=reading&&sessions.get(key);if(hit&&hit.until>Date.now())return {...hit.user};
+ const epoch=sessionEpoch,row=await sessionUser(key);if(!row)return null;
+ const {session_expires,...u}=row;
+ if(reading&&epoch===sessionEpoch){if(sessions.size>=500)sessions.clear();sessions.set(key,{user:u,until:Math.min(Date.now()+SESSION_MS,Number(session_expires))});}
+ return {...u};
+}
+const sessionUser=key=>one("SELECT s.expires session_expires,u.id,u.email,u.name,u.role,u.family_id,t.user_id is_staff,(SELECT access_role FROM team_permissions WHERE user_id=u.id AND t.user_id IS NOT NULL) team_role,(SELECT whatsapp FROM guardian_contacts WHERE user_id=u.id) whatsapp,COALESCE(p.theme,'atelier') theme,COALESCE(p.avatar,'robot') avatar,COALESCE(p.experience,'guided') experience,CASE WHEN p.photo_key IS NOT NULL THEN 1 ELSE 0 END has_photo FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN team_members t ON t.user_id=u.id LEFT JOIN user_preferences p ON p.user_id=u.id WHERE s.token=? AND s.expires>?",key,Date.now());
 function authorized(u,roles){if(!u)fail('Entre na sua conta para continuar.',401);if(roles&&!roles.includes(u.role)&&!(roles.includes('admin')&&isAdmin(u)))fail('Esta ação é exclusiva do responsável autorizado.',403);}
-async function project(id,u){authorized(u);const p=(await one('SELECT * FROM projects WHERE id=?',id));if(!p)fail('Projeto não encontrado.',404);if(!isTeam(u)&&p.family_id!==u.family_id)fail('Projeto não encontrado.',404);return p;}
+async function project(id,u){authorized(u);return visibleProject(await one('SELECT * FROM projects WHERE id=?',id),u);}
+function visibleProject(p,u){if(!p)fail('Projeto não encontrado.',404);if(!isTeam(u)&&p.family_id!==u.family_id)fail('Projeto não encontrado.',404);return p;}
 function openPayment(row,u){if(!row)return null;const payment={method:row.method,installments:Number(row.installments)||1,amountCents:Number(row.amount_cents),status:row.status,checkoutUrl:row.checkout_url||null};if(isTeam(u)&&row.error_note)payment.error=row.error_note;return payment;}
 async function orderPayer(familyId){const primary=await one("SELECT u.name,u.email,c.whatsapp,a.document FROM family_automation a JOIN users u ON u.id=a.primary_guardian_id AND u.family_id=a.family_id AND u.role IN ('guardian','admin') LEFT JOIN guardian_contacts c ON c.user_id=u.id WHERE a.family_id=?",familyId);const g=primary||await one("SELECT u.name,u.email,c.whatsapp,'' AS document FROM users u LEFT JOIN guardian_contacts c ON c.user_id=u.id WHERE u.family_id=? AND u.role IN ('guardian','admin') ORDER BY u.id LIMIT 1",familyId);if(!g)fail('A família não tem responsável para emitir a cobrança.',409);return g;}
 const quota=createQuota(db);
 const credits=createCredits({db,fail,str,integer});
 const familyBalance=id=>quota.balance(id);
-async function quote(p){const bal=await familyBalance(p.family_id),q=pricedQuote({minutes:p.minutes,grams:p.grams,available:bal.available,extraRate:p.extra_rate,materialRate:p.material_rate,bonusMinutes:p.bonus_minutes,bonusCents:p.bonus_cents,extraItems:p.extra_items});const wallet=await credits.balance(p.family_id,{exclude:p.id});return {...q,balance:bal.available,balanceAfter:bal.available-q.included,hoursLine:hoursLine(q),credits:wallet.available,creditsAfter:wallet.available-q.total};}
+// `d` traz as linhas de quota.specs e credits.specs da família do pedido, lidas junto com o resto da tela.
+function quote(p,d){const bal=quota.read(d),q=pricedQuote({minutes:p.minutes,grams:p.grams,available:bal.available,extraRate:p.extra_rate,materialRate:p.material_rate,bonusMinutes:p.bonus_minutes,bonusCents:p.bonus_cents,extraItems:p.extra_items});const wallet=credits.read(d,p.family_id,p.id);return {...q,balance:bal.available,balanceAfter:bal.available-q.included,hoursLine:hoursLine(q),credits:wallet.available,creditsAfter:wallet.available-q.total};}
+const quoteNow=async p=>quote(p,await db.snapshot({...quota.specs(p.family_id),...credits.specs(p.family_id)}));
 // ---- Ações sobre pedidos, usadas pela tela do pedido e pelas ações em massa da equipe ----
 async function cancelProject(p,u){(await run("UPDATE projects SET status='cancelled',included=0,charge=0,updated=? WHERE id=?",now(),p.id));(await event(p.id,'Pedido cancelado sem cobrança. Reserva de horas liberada.'));await run('DELETE FROM benefit_allocations WHERE project_id=?',p.id);await credits.sync(p.id,u);await schedule.onCancelled(p,u);}
 async function finishProject(p,u,minutes,grams,note,notify=false){const real=await schedule.settle(p,minutes,grams),s=real||settle(p,minutes,grams);(await run("UPDATE projects SET status='ready',actual_minutes=?,actual_grams=?,used=?,charge=?,updated=? WHERE id=?",minutes,grams,s.used,s.charge,now(),p.id));const base=note||(real?'Impressão concluída. Peça à retirar; custo calculado pelo consumo real.':'Impressão concluída. Peça à retirar; consumo ajustado sem ultrapassar o orçamento.');const wallet=await credits.sync(p.id,u);(await event(p.id,base+(wallet?.due>0?` ${brMoney(wallet.due)} debitados dos créditos da família (saldo: ${brMoney(wallet.balance)}).`:'')+(notify?' A família foi avisada no WhatsApp.':' Nenhum aviso foi enviado no WhatsApp.')));await schedule.onFinished(p,u,{notify:notify===true});}
@@ -90,9 +105,16 @@ async function login(res,id,req){res.setHeader('Set-Cookie',cookie('maker_sessio
 // found again by a reserved e-mail (.invalid never delivers) and a random password nobody knows.
 const dependentEmail=id=>`dependente-${id}@maker3d.invalid`;
 const guardianOf=u=>u&&(u.role==='guardian'||(u.role==='admin'&&u.family_id));
-async function guardianSession(req,u){const token=readCookie(req,'maker_guardian');if(!token||u?.role!=='learner')return null;const g=await one('SELECT u.id,u.name,u.role,u.family_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?',hash(token),Date.now());return guardianOf(g)&&g.family_id===u.family_id?{token,name:g.name}:null;}
-async function familyAccounts(u){const ps=await all("SELECT p.id,p.name FROM participants p LEFT JOIN participant_settings s ON s.participant_id=p.id WHERE p.family_id=? AND COALESCE(s.active,1)=1 ORDER BY p.name",u.family_id);
- const users=await all("SELECT u.id,u.name,u.email,COALESCE(p.avatar,'robot') avatar,CASE WHEN p.photo_key IS NOT NULL THEN 1 ELSE 0 END has_photo FROM users u LEFT JOIN user_preferences p ON p.user_id=u.id WHERE u.family_id=? AND u.role='learner' ORDER BY u.name",u.family_id);
+const guardianToken=(req,u)=>u?.role==='learner'?readCookie(req,'maker_guardian'):null;
+const guardianSpec=token=>({sql:'SELECT u.id,u.name,u.role,u.family_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?',params:[token?hash(token):'',Date.now()]});
+async function guardianSession(req,u){const token=guardianToken(req,u);if(!token)return null;const s=guardianSpec(token);return readGuardian(await one(s.sql,...s.params),token,u);}
+function readGuardian(g,token,u){return guardianOf(g)&&g.family_id===u.family_id?{token,name:g.name}:null;}
+const accountSpecs=fid=>({
+ accountParticipants:{sql:"SELECT p.id,p.name FROM participants p LEFT JOIN participant_settings s ON s.participant_id=p.id WHERE p.family_id=? AND COALESCE(s.active,1)=1 ORDER BY p.name",params:[fid]},
+ accountUsers:{sql:"SELECT u.id,u.name,u.email,COALESCE(p.avatar,'robot') avatar,CASE WHEN p.photo_key IS NOT NULL THEN 1 ELSE 0 END has_photo FROM users u LEFT JOIN user_preferences p ON p.user_id=u.id WHERE u.family_id=? AND u.role='learner' ORDER BY u.name",params:[fid]}
+});
+const familyAccounts=async u=>readAccounts(await db.snapshot(accountSpecs(u.family_id)));
+function readAccounts({accountParticipants:ps,accountUsers:users}){
  const byEmail=new Map(users.map(a=>[a.email,a])),own=users.filter(a=>!a.email.endsWith('@maker3d.invalid')),names=new Set(own.map(a=>a.name.trim().toLowerCase()));
  const same=n=>ps.find(p=>p.name.trim().toLowerCase()===n.trim().toLowerCase())?.id??null;
  return [...own.map(a=>({userId:a.id,participantId:same(a.name),name:a.name,avatar:a.avatar,has_photo:a.has_photo})),...ps.filter(p=>!names.has(p.name.trim().toLowerCase())).map(p=>{const a=byEmail.get(dependentEmail(p.id));return {participantId:p.id,userId:a?.id??null,name:p.name,avatar:a?.avatar??'robot',has_photo:a?.has_photo??0};})];}
@@ -200,7 +222,11 @@ async function handle(req,res){
     if(path==='/api/staff-register'&&method==='POST')rate(req);
     if(await operations.publicRoute(req,res,path,method))return;
     if(await features.publicRoute(req,res,path,method))return;
-    if(path==='/api/session'&&method==='GET'){return json(res,{user:u&&{...u,can_broadcast:await broadcasts.owner(u),guardian:(await guardianSession(req,u))?.name??null,terms:await terms.flag(u)},setup:process.env.NODE_ENV!=='production'&&!(await one('SELECT id FROM users LIMIT 1')),config:(await config())});}
+    if(path==='/api/session'&&method==='GET'){
+      const token=guardianToken(req,u),guardian=guardianOf(u)&&!isTeam(u);
+      const d=await db.snapshot({settings:{sql:'SELECT value FROM settings WHERE id=1'},owner:{sql:"SELECT MIN(id) id FROM users WHERE role='admin'"},anyone:{sql:'SELECT id FROM users LIMIT 1'},guardian:guardianSpec(token),terms:terms.flagSpec(u),...(guardian?accountSpecs(u.family_id):{})});
+      return json(res,{user:u&&{...u,can_broadcast:u.role==='admin'&&Number(d.owner[0]?.id)===Number(u.id),guardian:token?readGuardian(d.guardian[0],token,u)?.name??null:null,terms:terms.readFlag(d.terms,u)},setup:process.env.NODE_ENV!=='production'&&!d.anyone.length,config:JSON.parse(d.settings[0].value),...(guardian?{accounts:readAccounts(d)}:{})});
+    }
     if(path==='/api/setup'&&method==='POST'){
       if(process.env.NODE_ENV==='production')fail('A conta inicial é criada pelo administrador do servidor.',403);
       rate(req);
@@ -252,14 +278,15 @@ async function handle(req,res){
         payments:{sql:"SELECT p.* FROM payments p WHERE p.family_id=? AND NOT EXISTS(SELECT 1 FROM cash_entries c WHERE c.source_key='payment:' || p.id AND c.voided_at IS NOT NULL) ORDER BY p.id DESC",params:[fid]},
         // Mensalidades e anuidades recebidas no mês (só a equipe vê o total do clube).
         membership:team&&canFinance(u)?{sql:"SELECT family_id,SUM(cents) cents,COUNT(*) n FROM cash_entries WHERE scope='club' AND kind='income' AND category='membership' AND voided_at IS NULL AND entry_date LIKE ? GROUP BY family_id",params:[period()+'-%']}:{sql:'SELECT 0 family_id,0 cents,0 n WHERE 1=0',params:[]},
-        settings:{sql:'SELECT value FROM settings WHERE id=1'}
+        settings:{sql:'SELECT value FROM settings WHERE id=1'},
+        ...(team?credits.specs():credits.specs(fid??-1))
       });
       for(const p of data.projects){p.extra_items=readExtraItems(p.extra_items);if(p.model_site)p.license_level=licenseLevel(p.model_license);}
       const group=rows=>{const map=new Map();for(const row of rows){if(!map.has(row.family_id))map.set(row.family_id,[]);map.get(row.family_id).push(row);}return map;};
       const byProject=group(data.projects),byMember=group(data.members),byDependent=group(data.participants),byBenefit=group(data.benefits),byAllocation=group(data.allocations);
       const balances=new Map(data.families.map(f=>[f.id,computeQuota(byProject.get(f.id)||[],f.allowance,byBenefit.get(f.id)||[],byAllocation.get(f.id)||[])]));
-      const wallets=team?await credits.balances():null,wallet=fid?(wallets?.get(fid)||await credits.balance(fid)):null;
-      const families=team?data.families.map(f=>({...f,balance:balances.get(f.id),credits:wallets.get(f.id),members:byMember.get(f.id)||[],participants:byDependent.get(f.id)||[]})):[];
+      const wallet=fid?credits.read(data,fid):null;
+      const families=team?data.families.map(f=>({...f,balance:balances.get(f.id),credits:credits.read(data,f.id),members:byMember.get(f.id)||[],participants:byDependent.get(f.id)||[]})):[];
       const queue=data.queue.map((p,i)=>({id:p.id,status:p.status,minutes:p.minutes,position:i+1,start:p.starts_at||null,end:p.ends_at||null,own:p.family_id===fid,name:team||p.family_id===fid?p.name:null,validated:team||p.family_id===fid?Boolean(p.validated_at):undefined}));
       return json(res,{projects:data.projects,queue,config:JSON.parse(data.settings[0].value),family:fid?data.families.find(f=>f.id===fid)||null:null,balance:fid?balances.get(fid)||null:null,credits:wallet,participants:fid?byDependent.get(fid)||[]:[],families,familyMembers:u.role==='guardian'?byMember.get(fid)||[]:[],payments:data.payments,membership:team&&canFinance(u)?data.membership.map(r=>({family_id:r.family_id,cents:Number(r.cents),n:Number(r.n)})):null});
     }
@@ -302,8 +329,13 @@ async function handle(req,res){
       return json(res,{done,skipped});
     }
     const match=path.match(/^\/api\/projects\/(\d+)(?:\/(\w+))?$/);
+    if(match&&!match[2]&&method==='GET'){
+      // A tela do pedido inteira numa ida só ao banco; o acesso é conferido antes de qualquer resposta.
+      const id=Number(match[1]);const {project:[found],slot,gallery:gallery_item,...d}=await db.snapshot({project:{sql:'SELECT * FROM projects WHERE id=?',params:[id]},slot:schedule.slotSpec(id),gallery:gallery.projectSpec(id),...quota.specs(id,familyOfProject),...credits.specs(id,familyOfProject),messages:{sql:'SELECT m.*,u.name,u.role,t.user_id is_staff,x.media_name,x.proposal,x.answered_at,x.answer_note,CASE WHEN x.media_key IS NULL THEN 0 ELSE 1 END has_media FROM messages m JOIN users u ON u.id=m.user_id LEFT JOIN team_members t ON t.user_id=u.id LEFT JOIN message_extras x ON x.message_id=m.id WHERE m.project_id=? ORDER BY m.id',params:[id]},events:{sql:'SELECT * FROM events WHERE project_id=? ORDER BY id',params:[id]},files:{sql:'SELECT id,name,size FROM files WHERE project_id=? ORDER BY id',params:[id]},openCharge:{sql:"SELECT method,installments,amount_cents,status,checkout_url,error_note FROM billing_contracts WHERE project_id=? AND (status IN ('creating','pending','needs_review','past_due') OR "+outstandingInstallments+") ORDER BY created DESC LIMIT 1",params:[id]},model:{sql:'SELECT site,url,model_id,profile_id,title,author,license,license_checked_at,(SELECT name FROM users WHERE id=license_checked_by) license_checked_name,CASE WHEN image_key IS NULL THEN 0 ELSE 1 END has_image FROM model_links WHERE project_id=?',params:[id]}});
+      const p=visibleProject(found,u),m=d.model[0];
+      return json(res,{...p,extra_items:readExtraItems(p.extra_items),quote:p.minutes?quote(p,d):null,messages:d.messages,events:d.events,files:d.files,model:m?{...m,license_level:licenseLevel(m.license)}:null,gallery:gallery_item[0]||null,slot:schedule.readSlot(slot[0],p.status,u),payment:openPayment(d.openCharge[0],u)});
+    }
     if(match){const id=Number(match[1]),action=match[2],p=(await project(id,u));
-      if(!action&&method==='GET'){const d=await db.snapshot({messages:{sql:'SELECT m.*,u.name,u.role,t.user_id is_staff,x.media_name,x.proposal,x.answered_at,x.answer_note,CASE WHEN x.media_key IS NULL THEN 0 ELSE 1 END has_media FROM messages m JOIN users u ON u.id=m.user_id LEFT JOIN team_members t ON t.user_id=u.id LEFT JOIN message_extras x ON x.message_id=m.id WHERE m.project_id=? ORDER BY m.id',params:[id]},events:{sql:'SELECT * FROM events WHERE project_id=? ORDER BY id',params:[id]},files:{sql:'SELECT id,name,size FROM files WHERE project_id=? ORDER BY id',params:[id]},openCharge:{sql:"SELECT method,installments,amount_cents,status,checkout_url,error_note FROM billing_contracts WHERE project_id=? AND (status IN ('creating','pending','needs_review','past_due') OR "+outstandingInstallments+") ORDER BY created DESC LIMIT 1",params:[id]},model:{sql:'SELECT site,url,model_id,profile_id,title,author,license,license_checked_at,(SELECT name FROM users WHERE id=license_checked_by) license_checked_name,CASE WHEN image_key IS NULL THEN 0 ELSE 1 END has_image FROM model_links WHERE project_id=?',params:[id]}});const m=d.model[0],chargeRow=d.openCharge[0];delete d.openCharge;return json(res,{...p,extra_items:readExtraItems(p.extra_items),quote:p.minutes?(await quote(p)):null,...d,model:m?{...m,license_level:licenseLevel(m.license)}:null,gallery:(await gallery.projectItem(id))||null,slot:await schedule.projectSlot(id,u),payment:openPayment(chargeRow,u)});}
       if(method!=='POST')fail('Ação não encontrada.',404);
       const b=await body(req);
       if(!canOperate(u)&&!(u.family_id&&u.family_id===p.family_id)&&['edit','submit','file','message'].includes(action))fail('Acesso operacional necessário.',403);
@@ -366,12 +398,12 @@ async function handle(req,res){
       }
       else if(action==='license'){authorized(u,canOperate(u)?null:['admin']);if(b.checked!==true)fail('Confirme que conferiu a licença do modelo.');if(!['draft','review','question','approval','failed'].includes(p.status))fail('A licença é conferida antes do orçamento.');if(!(await run('UPDATE model_links SET license_checked_by=?,license_checked_at=? WHERE project_id=? AND license_checked_at IS NULL',u.id,now(),id)).changes)fail('Este pedido não tem licença para conferir.',409);(await event(id,'A equipe conferiu a licença do modelo e liberou a impressão.'));}
       else if(action==='approve'){
-        if(!guardianOf(u)||p.family_id!==u.family_id)fail('Somente o responsável desta família pode aprovar.',403);(await tx(async ()=>{const current=(await project(id,u));if(current.status!=='approval')fail('Este orçamento não está mais disponível.');const q=(await quote(current));if(b.total!==q.total||b.included!==q.included)fail('O saldo mudou. Reabra o orçamento para conferir o valor atualizado.',409);await terms.require(current.family_id);await credits.ensure(current.family_id,q.total,{exclude:id});await quota.reserve(id,current.family_id,q.included);(await run("UPDATE projects SET status='queued',included=?,period=?,approved_at=?,charge=?,updated=? WHERE id=?",q.included,period(),now(),q.total,now(),id));(await event(id,`Orçamento aprovado. ${brMoney(q.total)} reservados dos créditos da família; o débito acontece ao concluir a impressão.`));await schedule.onApproved(current,u);}));
+        if(!guardianOf(u)||p.family_id!==u.family_id)fail('Somente o responsável desta família pode aprovar.',403);(await tx(async ()=>{const current=(await project(id,u));if(current.status!=='approval')fail('Este orçamento não está mais disponível.');const q=(await quoteNow(current));if(b.total!==q.total||b.included!==q.included)fail('O saldo mudou. Reabra o orçamento para conferir o valor atualizado.',409);await terms.require(current.family_id);await credits.ensure(current.family_id,q.total,{exclude:id});await quota.reserve(id,current.family_id,q.included);(await run("UPDATE projects SET status='queued',included=?,period=?,approved_at=?,charge=?,updated=? WHERE id=?",q.included,period(),now(),q.total,now(),id));(await event(id,`Orçamento aprovado. ${brMoney(q.total)} reservados dos créditos da família; o débito acontece ao concluir a impressão.`));await schedule.onApproved(current,u);}));
       }
       else if(action==='approvefamily'){
         // The guardian confirmed with the team (phone, WhatsApp, in person); the team records it. The value is reserved from the family credits.
         if(!canOperate(u))fail('Só a equipe registra a aprovação da família.',403);if(b.confirmed!==true)fail('Confirme que o responsável aprovou este orçamento.');
-        await tx(async()=>{const current=await project(id,u);if(current.status!=='approval')fail('Este orçamento não está aguardando aprovação.');const q=await quote(current);if(b.total!==q.total||b.included!==q.included)fail('O saldo mudou. Reabra o pedido para conferir o valor atualizado.',409);
+        await tx(async()=>{const current=await project(id,u);if(current.status!=='approval')fail('Este orçamento não está aguardando aprovação.');const q=await quoteNow(current);if(b.total!==q.total||b.included!==q.included)fail('O saldo mudou. Reabra o pedido para conferir o valor atualizado.',409);
          await terms.require(current.family_id);await credits.ensure(current.family_id,q.total,{exclude:id});await quota.reserve(id,current.family_id,q.included);
          await run("UPDATE projects SET status='queued',included=?,period=?,approved_at=?,charge=?,updated=? WHERE id=?",q.included,period(),now(),q.total,now(),id);
          await event(id,`Orçamento aprovado (confirmação do responsável registrada pela equipe, por ${u.name}). ${brMoney(q.total)} reservados dos créditos da família; o débito acontece ao concluir a impressão.`);
@@ -464,7 +496,7 @@ const scheduleTimer=setInterval(scheduleTick,60000);scheduleTimer.unref();
 // can keep CSS/JS for a year and skip revalidation; a new release changes the hash.
 const staticTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'};
 function staticEntry(bytes,file){const gzip=gzipSync(bytes,{level:9}),br=brotliCompressSync(bytes,{params:{[zlibConstants.BROTLI_PARAM_QUALITY]:11}});return {bytes,gzip,br,version:hash(bytes).slice(0,16),etags:{identity:'"'+hash(bytes)+'"',gzip:'"'+hash(gzip)+'"',br:'"'+hash(br)+'"'},type:staticTypes[extname(file)]};}
-const staticFiles=new Map(Object.entries({'/app.js':'app.js','/features.js':'features.js','/operations.js':'operations.js','/billing.js':'billing.js','/credits.js':'credits.js','/messages.js':'messages.js','/gallery.js':'gallery.js','/schedule.js':'schedule.js','/schedule.css':'schedule.css','/terms.js':'terms.js','/pricing.js':'pricing.js','/styles.css':'styles.css','/themes.css':'themes.css','/art.svg':'art.svg','/brand.css':'brand.css','/brand-icon.svg':'brand-icon.svg','/favicon.svg':'favicon.svg','/guia-impressao-3d.html':'guia-impressao-3d.html','/guia-vitrine.html':'guia-vitrine.html'}).map(([url,file])=>[url,staticEntry(readFileSync(join(root,'public',file)),file)]));
+const staticFiles=new Map(Object.entries({'/app.js':'app.js','/features.js':'features.js','/navigation.js':'navigation.js','/mobile.css':'mobile.css','/operations.js':'operations.js','/billing.js':'billing.js','/credits.js':'credits.js','/messages.js':'messages.js','/gallery.js':'gallery.js','/schedule.js':'schedule.js','/schedule.css':'schedule.css','/terms.js':'terms.js','/pricing.js':'pricing.js','/styles.css':'styles.css','/themes.css':'themes.css','/art.svg':'art.svg','/brand.css':'brand.css','/brand-icon.svg':'brand-icon.svg','/favicon.svg':'favicon.svg','/guia-impressao-3d.html':'guia-impressao-3d.html','/guia-vitrine.html':'guia-vitrine.html'}).map(([url,file])=>[url,staticEntry(readFileSync(join(root,'public',file)),file)]));
 // The member guides are also offered as standalone pages, so their stylesheet stays inline and is allowed by hash.
 for(const page of ['/guia-impressao-3d.html','/guia-vitrine.html']){const guide=staticFiles.get(page),style=guide.bytes.toString('utf8').match(/<style>([\s\S]*?)<\/style>/)[1];guide.csp=`default-src 'none'; style-src 'sha256-${createHash('sha256').update(style).digest('base64')}'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;}
 staticFiles.set('/',staticEntry(Buffer.from(readFileSync(join(root,'public','index.html'),'utf8').replace(/(href|src)="(\/[\w.-]+\.(?:css|js|svg))"/g,(m,attr,url)=>staticFiles.has(url)?`${attr}="${url}?v=${staticFiles.get(url).version}"`:m)),'index.html'));

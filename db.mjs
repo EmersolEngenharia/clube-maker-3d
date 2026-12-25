@@ -45,7 +45,7 @@ export async function createDatabase({data}){
   const ssl={rejectUnauthorized:true,...(process.env.DATABASE_CA_FILE?{ca:readFileSync(process.env.DATABASE_CA_FILE,'utf8')}:{})};
   // The database is remote: opening a TLS connection costs several round trips, so keep a warm connection
   // and recycle connections slowly instead of closing them after 30 s of idleness.
-  pool=new Pool({connectionString:url.toString(),ssl,max:5,min:1,connectionTimeoutMillis:10000,idleTimeoutMillis:Number(process.env.DATABASE_IDLE_MS||300000),maxLifetimeSeconds:1800,keepAlive:true,application_name:'maker3d'});
+  pool=new Pool({connectionString:url.toString(),ssl,max:5,min:2,connectionTimeoutMillis:10000,idleTimeoutMillis:Number(process.env.DATABASE_IDLE_MS||300000),maxLifetimeSeconds:1800,keepAlive:true,application_name:'maker3d'});
   pool.on('error',()=>console.error('Conexão de banco interrompida.'));
   // Session pooler (5432): settings persist for the connection. The query is queued before any request query.
   pool.on('connect',c=>{c.query("SET search_path = maker3d, pg_catalog; SET statement_timeout = '15s'; SET lock_timeout = '10s';").catch(()=>console.error('Falha ao configurar conexão de banco.'));});
@@ -69,14 +69,16 @@ export async function createDatabase({data}){
  // snapshot, and every BEGIN is one more trip to the remote database (~0.15 s France ↔ São Paulo).
  // The first write in a request, or db.transaction(), opens the transaction before it runs; from
  // there on commit/rollback and the write lock work exactly as before.
+ // Avisa quem guarda leituras em memória (a sessão, por exemplo) logo depois de cada gravação confirmada.
+ const writeListeners=[];const wrote=()=>{for(const fn of writeListeners)fn();};
  const pureRead=q=>/^\s*SELECT\b/i.test(q)&&!/\bFOR\s+(UPDATE|SHARE|NO\s+KEY|KEY\s+SHARE)\b|pg_advisory|nextval|setval/i.test(q);
  async function begin(store,lock){if(store.tx)return;store.tx=true;await store.exec(lock&&pool?'BEGIN; SELECT pg_advisory_xact_lock(733031930);':'BEGIN');}
  async function inRequest(store,fn,mutation){
-  try{if(mutation)await begin(store,true);const result=await context.run(store,fn);if(store.tx)await store.exec('COMMIT');return result;}
+  try{if(mutation)await begin(store,true);const result=await context.run(store,fn);if(store.tx){await store.exec('COMMIT');wrote();}return result;}
   catch(e){if(store.tx)await store.exec('ROLLBACK');throw e;}
  }
  async function query(q,params=[]){
-  if(sqlite){let stmt=statements.get(q);if(!stmt){stmt=sqlite.prepare(q);if(statements.size>=100)statements.delete(statements.keys().next().value);statements.set(q,stmt);}return /^\s*(SELECT|WITH)/i.test(q)?{rows:stmt.all(...params)}:{info:stmt.run(...params)};}
+  if(sqlite){let stmt=statements.get(q);if(!stmt){stmt=sqlite.prepare(q);if(statements.size>=100)statements.delete(statements.keys().next().value);statements.set(q,stmt);}if(/^\s*(SELECT|WITH)/i.test(q))return {rows:stmt.all(...params)};const info=stmt.run(...params),open=context.getStore();if(open)open.wrote=true;else wrote();return {info};}
   const store=context.getStore();
   if(!store)return withRequest(()=>query(q,params),false);
   if(!pureRead(q))await begin(store,false);
@@ -92,7 +94,7 @@ export async function createDatabase({data}){
  async function withRequest(fn,mutation=false){
   const current=context.getStore();
   if(current){if(mutation)await begin(current,true);return fn();}
-  if(sqlite)return exclusive(async()=>{sqlite.exec('BEGIN');try{const result=await context.run({tx:true},fn);sqlite.exec('COMMIT');return result;}catch(e){sqlite.exec('ROLLBACK');throw e;}});
+  if(sqlite)return exclusive(async()=>{const store={tx:true,wrote:false};sqlite.exec('BEGIN');try{const result=await context.run(store,fn);sqlite.exec('COMMIT');if(store.wrote)wrote();return result;}catch(e){sqlite.exec('ROLLBACK');throw e;}});
   if(pglite)return exclusive(()=>inRequest({client:pglite,exec:s=>pglite.exec(s),tx:false},fn,mutation));
   // search_path and timeouts are set once per connection (pool 'connect'); mutations keep
   // BEGIN + advisory lock in a single round trip.
@@ -108,7 +110,7 @@ export async function createDatabase({data}){
   }
   return (await one('SELECT jsonb_build_object('+fields.join(',')+') AS payload',...params)).payload;
  }
- const api={one,all,run,snapshot,withRequest,transaction:fn=>withRequest(fn,true),close:async()=>{if(sqlite)sqlite.close();if(pool)await pool.end();if(pglite)await pglite.close();}};
+ const api={one,all,run,snapshot,withRequest,onWrite:fn=>{writeListeners.push(fn);},transaction:fn=>withRequest(fn,true),close:async()=>{if(sqlite)sqlite.close();if(pool)await pool.end();if(pglite)await pglite.close();}};
  if(mode==='postgres'){
   const schema=await api.one("SELECT to_regclass('maker3d.user_preferences') AS profiles,to_regclass('maker3d.posts') AS posts,to_regclass('maker3d.audit_log') AS audit,to_regclass('maker3d.benefits') AS benefits,to_regclass('maker3d.guardian_contacts') AS contacts,to_regclass('maker3d.cash_entries') AS finance,to_regclass('maker3d.benefit_allocations') AS allocations,to_regclass('maker3d.team_permissions') AS permissions,to_regclass('maker3d.cash_attributions') AS attributions,to_regclass('maker3d.billing_contracts') AS billing,to_regclass('maker3d.credit_entries') AS credits,to_regclass('maker3d.family_automation') AS automation,to_regclass('maker3d.whatsapp_outbox') AS outbox,to_regclass('maker3d.broadcast_deliveries') AS broadcasts,to_regclass('maker3d.message_extras') AS extras,to_regclass('maker3d.model_links') AS models,to_regclass('maker3d.gallery_items') AS gallery,to_regclass('maker3d.print_slots') AS schedule,to_regclass('maker3d.terms_acceptances') AS terms");
   const exempt=await api.one("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema='maker3d' AND table_name='projects' AND column_name='exempt'");

@@ -80,7 +80,8 @@ export function createSchedule({openQuotes=async()=>'',db,quota,billing,credits=
  const stamp=()=>clock().toISOString(),origin=env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai';
  let running=false,measured=()=>null;
  const guardianLike=u=>u.role==='guardian'||(u.role==='admin'&&Boolean(u.family_id));
- async function settings(){const row=await one('SELECT value FROM schedule_settings WHERE id=1');let saved={};try{saved=row?JSON.parse(row.value):{};}catch{}const {homeassistant,whatsapp,...rest}=saved;return {...scheduleDefaults,...rest};}
+ const settingsSpec={sql:'SELECT value FROM schedule_settings WHERE id=1'},settings=async()=>readSettings(await one(settingsSpec.sql));
+ function readSettings(row){let saved={};try{saved=row?JSON.parse(row.value):{};}catch{}const {homeassistant,whatsapp,...rest}=saved;return {...scheduleDefaults,...rest};}
  const slotOf=id=>one('SELECT * FROM print_slots WHERE project_id=?',id);
  async function intervals(exclude=null){
   const from=new Date(clock().getTime()-1440*MIN).toISOString();
@@ -248,21 +249,24 @@ export function createSchedule({openQuotes=async()=>'',db,quota,billing,credits=
  const detail=(r,u)=>({id:r.project_id,start:r.starts_at,end:r.ends_at,name:r.name,participant:r.participant,...(isTeam(u)?{family:r.family_name}:{}),status:r.status,validated:Boolean(r.validated_at),selfService:Boolean(r.self_service),minutes:r.minutes,grams:r.grams,material:r.material,quantity:r.quantity,filaments:JSON.parse(r.filaments||'[]').map(({rate,...f})=>f),estMinutes:r.est_minutes,estGrams:r.est_grams,included:r.included,charge:r.charge,paid:Boolean(r.paid),chargeError:isTeam(u)?r.charge_error:null,own:r.family_id===u.family_id});
  const slotSQL='SELECT s.*,p.family_id,p.name,p.participant,p.status,p.minutes,p.grams,p.material,p.quantity,p.included,p.charge,p.paid,f.name family_name FROM print_slots s JOIN projects p ON p.id=s.project_id JOIN families f ON f.id=p.family_id';
  async function view(u,url){
-  const cfg=await settings(),team=isTeam(u),day=url.searchParams.get('from'),days=Math.min(31,Math.max(1,Number(url.searchParams.get('days'))||7));
+  const team=isTeam(u),day=url.searchParams.get('from'),days=Math.min(31,Math.max(1,Number(url.searchParams.get('days'))||7));
   const from=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?fromLocal(day):fromLocal(localDay(clock())),to=new Date(from.getTime()+days*1440*MIN);
   const d=await db.snapshot({
+   settings:settingsSpec,
    range:{sql:slotSQL+" WHERE p.status IN ('approval','queued','printing','ready','picked','completed') AND s.ends_at>? AND s.starts_at<? ORDER BY s.starts_at",params:[from.toISOString(),to.toISOString()]},
    open:{sql:slotSQL+" WHERE p.status IN ('approval','queued','printing','ready')"+(team?'':' AND p.family_id=?')+' ORDER BY s.starts_at',params:team?[]:[u.family_id??-1]},
    blocks:{sql:'SELECT id,starts_at,ends_at,reason FROM schedule_blocks WHERE ends_at>? AND starts_at<? ORDER BY starts_at',params:[from.toISOString(),to.toISOString()]}
   });
-  const visible=r=>team||(u.family_id&&r.family_id===u.family_id),nowMs=clock().getTime();
+  const cfg=readSettings(d.settings[0]),visible=r=>team||(u.family_id&&r.family_id===u.family_id),nowMs=clock().getTime();
   // A late queued slot of another family is not shown as busy: its time is already gone.
   const slots=d.range.filter(r=>visible(r)||['printing','ready','picked','completed'].includes(r.status)||Date.parse(r.ends_at)>nowMs).map(r=>visible(r)?detail(r,u):{start:r.starts_at,end:r.ends_at,busy:true});
   const {teamWhatsapp,...shared}=cfg;
   return {now:stamp(),from:from.toISOString(),days,settings:isAdmin(u)?cfg:shared,slots,bookings:d.open.map(r=>detail(r,u)),blocks:d.blocks.map(b=>({...(team?{id:b.id}:{}),start:b.starts_at,end:b.ends_at,reason:b.reason})),canBook:Boolean(u.family_id)&&['guardian','learner','admin'].includes(u.role),canManage:canOperate(u),canConfigure:isAdmin(u)};
  }
  async function own(id,u){const p=await one('SELECT * FROM projects WHERE id=?',id);if(!p||(!isTeam(u)&&p.family_id!==u.family_id))fail('Agendamento não encontrado.',404);const s=await slotOf(id);if(!s)fail('Este pedido não tem horário na agenda.',404);return {p,s};}
- async function projectSlot(id,u){const s=await slotOf(id);if(!s)return null;const status=(await one('SELECT status FROM projects WHERE id=?',id))?.status,job=measured();
+ const slotSpec=id=>({sql:'SELECT * FROM print_slots WHERE project_id=?',params:[id]});
+ async function projectSlot(id,u){const s=await slotOf(id);return s?readSlot(s,(await one('SELECT status FROM projects WHERE id=?',id))?.status,u):null;}
+ function readSlot(s,status,u){if(!s)return null;const job=measured();
   // While the order is printing, the team sees what the printer measured in a job that ended after the order started.
   // After a failure only the part already printed was spent: the slicer weight times the progress reached.
   const m=isTeam(u)&&status==='printing'&&job?.finishedAt>s.starts_at&&['finished','failed'].includes(job.state)?{minutes:job.minutes,grams:job.state==='failed'?(job.grams!=null&&job.percent!=null?Math.round(job.grams*job.percent/10)/10:null):job.grams,job:job.job,failed:job.state==='failed',percent:job.percent}:null;
@@ -448,5 +452,5 @@ export function createSchedule({openQuotes=async()=>'',db,quota,billing,credits=
    }else if(kind==='failed')await tellTeam(`Clube Maker 3D: a impressora parou com erro${p?` durante o pedido ${number(p.id)} "${p.name}"`:''}. Confira a máquina${p?` e registre no portal: ${link(p.id)}`:'.'}`);
   });
  }
- return {route,settings,backfill,ensureSlot,onApproved,beforeStart,onStarted,settle,onFinished,onFailed,onCancelled,projectSlot,tick,onPaid,onManualPaid,onPrinter,useMeasured:fn=>{measured=fn;},printingFamily:async()=>(await one("SELECT family_id FROM projects WHERE status='printing'"))?.family_id??null};
+ return {route,settings,backfill,ensureSlot,onApproved,beforeStart,onStarted,settle,onFinished,onFailed,onCancelled,projectSlot,slotSpec,readSlot,tick,onPaid,onManualPaid,onPrinter,useMeasured:fn=>{measured=fn;},printingFamily:async()=>(await one("SELECT family_id FROM projects WHERE status='printing'"))?.family_id??null};
 }
