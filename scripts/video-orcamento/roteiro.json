@@ -1,0 +1,15 @@
+{
+ "voz": "7eUAxNOneHxqfyRS77mW",
+ "modelo": "eleven_multilingual_v2",
+ "trilha": "Light, friendly instrumental for a short explainer video about 3D printing for families. Soft marimba plucks, warm electric piano, gentle finger snaps, light bass, 100 bpm, curious and optimistic, uncluttered, constant energy, no vocals.",
+ "cenas": [
+  {"id": "abertura", "texto": "Quer imprimir uma peça em 3D? Veja como pedir seu orçamento no Clube Maker, em cinco passos bem simples."},
+  {"id": "comecar", "texto": "Passo um. Toque em Criar projeto e escolha como começar: com uma ideia, com um arquivo 3D, ou com o link de uma peça da internet."},
+  {"id": "detalhes", "texto": "Passo dois. Conte os detalhes: para que serve, o tamanho, a cor e a quantidade. Não sabe? Escolha Quero ajuda, e a equipe orienta você."},
+  {"id": "enviar", "texto": "Passo três. Confira tudo e toque em Enviar para avaliação. Pedir o orçamento não custa nada."},
+  {"id": "conta", "texto": "Passo quatro. A equipe faz a conta: o tempo de impressão, mais o filamento. Neste exemplo, são duas horas de máquina, dez reais, mais quarenta gramas de filamento, seis reais. Total: dezesseis reais."},
+  {"id": "aprovar", "texto": "Passo cinco. O responsável confere e aprova. O valor fica reservado nos créditos da família, e a peça entra na fila da impressora."},
+  {"id": "garantia", "texto": "E pode ficar tranquilo: o valor final pode até diminuir, mas nunca passa do que foi aprovado. E se a máquina falhar, nada sai dos seus créditos."},
+  {"id": "final", "texto": "Pronto! Para ter uma ideia do valor, use o simulador na tela inicial. Agora é com você. Qual vai ser a sua próxima criação?"}
+ ]
+}
