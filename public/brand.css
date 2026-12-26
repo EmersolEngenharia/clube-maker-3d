@@ -261,3 +261,22 @@ h1,h2,h3{color:inherit}h1{font-weight:760;letter-spacing:-1.1px}h2{font-weight:7
 .family-tools input{flex:1 1 100%}
 .family-fold .ff-group .row .btn{flex:0 0 auto}
 }
+
+/* Início: cartões de projeto alinhados, faixa de dependentes baixa e boas-vindas aos créditos. */
+.credit-welcome{background:var(--soft);border-radius:11px;padding:13px 14px;margin:12px 0}
+.credit-welcome p{margin:4px 0 0;font-size:13px}
+.credit-welcome .btn{margin-top:11px}
+@media(min-width:761px){
+ .card.project-card{display:flex;flex-direction:column;align-items:stretch;padding:0}
+ .project-card .project-art{flex:none}
+ .project-card .project-body{flex:1;display:flex;flex-direction:column;align-items:flex-start}
+ .project-card .project-foot{align-self:stretch;margin-top:auto;gap:4px 10px;flex-wrap:wrap}
+ .project-card .project-body p{margin-bottom:16px}
+ .project-foot span{white-space:nowrap}
+ .project-foot span:last-child{display:inline-flex;align-items:center;gap:5px}
+ .dependent-strip{padding:12px 20px}
+ .dependent-strip>div:first-child{flex:1 1 260px}
+ .dependent-strip .dependent-picker{gap:10px}
+ .dependent-strip .dependent-avatar{flex-direction:row;min-width:0;padding:6px 14px 6px 6px;font-size:14px}
+ .dependent-strip .avatar.large{width:40px;height:40px;font-size:23px;border-width:2px}
+}
