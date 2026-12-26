@@ -1,0 +1,38 @@
+{
+ "saida": "work/video-simulador/como-usar-o-simulador",
+ "largura": 1080,
+ "altura": 1920,
+ "voz": "7eUAxNOneHxqfyRS77mW",
+ "modelo": "eleven_multilingual_v2",
+ "trilha": "Light, friendly instrumental for a short explainer video about 3D printing for families. Soft marimba plucks, warm electric piano, gentle finger snaps, light bass, 100 bpm, curious and optimistic, uncluttered, constant energy, no vocals.",
+ "cenas": [
+  {
+   "id": "abertura",
+   "texto": "Quanto custa a sua peça em 3D? E por quanto vender? Descubra no simulador do Clube Maker, em cinco passos bem simples."
+  },
+  {
+   "id": "abrir",
+   "texto": "Passo um. Na tela inicial, toque em Definir preço e gerar imagem. Você não precisa criar um projeto."
+  },
+  {
+   "id": "peca",
+   "texto": "Passo dois. Escreva o nome da peça e a quantidade."
+  },
+  {
+   "id": "custo",
+   "texto": "Passo três. Coloque o tempo de impressão, em minutos ou em horas e minutos. Depois, o peso em gramas. O filamento já vem com cento e cinquenta reais o quilo, mas você pode mudar. E pronto: o custo bruto aparece na hora. Neste exemplo, dezoito reais e cinquenta."
+  },
+  {
+   "id": "preco",
+   "texto": "Passo quatro. Agora, escolha o seu preço de venda. Use uma sugestão, como o dobro do custo, ou digite o valor que quiser. O seu lucro aparece logo abaixo."
+  },
+  {
+   "id": "imagem",
+   "texto": "Passo cinco. Coloque a foto da peça e toque em Compartilhar. O cliente vê só o preço de venda. O custo fica só com você."
+  },
+  {
+   "id": "final",
+   "texto": "Simples assim! Abra o simulador, faça a sua conta, e mande o seu primeiro orçamento."
+  }
+ ]
+}

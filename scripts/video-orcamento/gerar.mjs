@@ -1,6 +1,7 @@
 // Monta o vídeo "Como pedir seu orçamento": desenha cena.html quadro a quadro no Chromium e junta com a narração.
 // Uso: node scripts/video-orcamento/gerar.mjs            → public/como-pedir-orcamento.{mp4,vtt,jpg}
 //      node scripts/video-orcamento/gerar.mjs 12.5 40    → só quadros de conferência em work/video-orcamento/
+// VIDEO=video-simulador usa o roteiro e a cena daquela pasta ("saida", "largura" e "altura" ficam no roteiro).
 // Precisa de ffmpeg, Playwright, da fonte Inter e dos áudios de narrar.mjs.
 import {readFileSync,writeFileSync} from 'node:fs';
 import {spawn,execFileSync} from 'node:child_process';
@@ -9,11 +10,11 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {once} from 'node:events';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
-const dir=import.meta.dirname,raiz=join(dir,'../..'),work=join(raiz,'work/video-orcamento'),saida=join(raiz,'public/como-pedir-orcamento'),FPS=30,ANTES=.55,DEPOIS=.55;
-const {cenas:roteiro}=JSON.parse(readFileSync(join(dir,'roteiro.json'),'utf8'));let pos=0;
+const video=process.env.VIDEO||'video-orcamento',dir=join(import.meta.dirname,'..',video),raiz=join(dir,'../..'),work=join(raiz,'work',video),FPS=30,ANTES=.55,DEPOIS=.55;
+const {cenas:roteiro,largura=1920,altura=1080,saida:destino='public/como-pedir-orcamento'}=JSON.parse(readFileSync(join(dir,'roteiro.json'),'utf8')),saida=join(raiz,destino);let pos=0;
 const cenas=roteiro.map((c,i)=>{const a=JSON.parse(readFileSync(join(work,c.id+'.json'),'utf8'));if(a.texto!==c.texto)throw new Error('Rode narrar.mjs: a fala mudou em '+c.id);const s={id:c.id,texto:c.texto,inicio:a.inicio,fim:a.fim,fala:ANTES,comeco:pos,dur:Math.ceil((ANTES+a.fim.at(-1)+(i===roteiro.length-1?2:DEPOIS))*FPS)/FPS};pos+=s.dur;return s;});
 const total=Math.round(pos*FPS);
-async function pagina(b){const p=await b.newPage({viewport:{width:1920,height:1080}});p.on('pageerror',e=>{throw e;});await p.goto(pathToFileURL(join(dir,'cena.html')).href);await p.evaluate(c=>montar(c),cenas);await p.evaluate(()=>document.fonts.ready);return p;}
+async function pagina(b){const p=await b.newPage({viewport:{width:largura,height:altura}});p.on('pageerror',e=>{throw e;});await p.goto(pathToFileURL(join(dir,'cena.html')).href);await p.evaluate(c=>montar(c),cenas);await p.evaluate(()=>document.fonts.ready);return p;}
 const foto=async(p,t,q=93)=>{await p.evaluate(t=>quadro(t),t);return p.screenshot({type:'jpeg',quality:q});};
 const b=await chromium.launch();
 const pedidos=process.argv.slice(2).map(Number);

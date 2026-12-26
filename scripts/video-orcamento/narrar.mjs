@@ -2,7 +2,8 @@
 // Uso: ELEVENLABS_API_KEY=... node scripts/video-orcamento/narrar.mjs   (só refaz o que ainda não existe)
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-const dir=import.meta.dirname,out=join(dir,'../../work/video-orcamento'),r=JSON.parse(readFileSync(join(dir,'roteiro.json'),'utf8'));
+// VIDEO=video-simulador usa o roteiro daquela pasta.
+const video=process.env.VIDEO||'video-orcamento',dir=join(import.meta.dirname,'..',video),out=join(dir,'../../work',video),r=JSON.parse(readFileSync(join(dir,'roteiro.json'),'utf8'));
 mkdirSync(out,{recursive:true});
 async function post(path,body){const res=await fetch('https://api.elevenlabs.io'+path,{method:'POST',headers:{'Content-Type':'application/json','xi-api-key':process.env.ELEVENLABS_API_KEY||''},body:JSON.stringify(body)});if(!res.ok)throw new Error(`${path}: ${res.status} ${await res.text()}`);return res;}
 for(const [i,c] of r.cenas.entries()){
