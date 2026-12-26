@@ -8,7 +8,7 @@ function termsHtml(text){
  }
  return html+(list?'</ul>':'');
 }
-async function loadTerms(){state.terms=await api('/terms');state.termsAdmin=state.terms.canManage?await api('/terms/admin'):null;}
+async function loadTerms(){const [terms,admin]=await Promise.all([api('/terms'),adminUser()?api('/terms/admin').catch(()=>null):null]);state.terms=terms;state.termsAdmin=terms.canManage?admin||await api('/terms/admin'):null;}
 const termsDate=v=>v?new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
 // Shown on every page while the family still has to accept the current version.
 function termsBanner(){const t=state.user?.terms;if(!t||teamUser()&&!state.user.family_id)return '';

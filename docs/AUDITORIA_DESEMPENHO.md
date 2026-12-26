@@ -121,3 +121,63 @@ tempo e memória.
 
 Esta revisão não foi publicada. Não há migração de banco; é atualização de código
 comum, seguindo `docs/DEPLOY_RAPIDO.md`.
+
+---
+
+# Segunda rodada — 25/12/2026: velocidade e uso no celular
+
+## O que deixava lento
+
+1. **Idas ao banco em fila.** O painel da equipe fazia 4 idas fixas e mais 3 por família: 28 idas com 8 famílias, crescendo com o clube.
+2. **A tela esperava o servidor para trocar.** Todo toque no menu só aparecia depois de uma ou mais respostas completas.
+3. **Sessão lida no banco em toda leitura.**
+4. **Pedidos em sequência** no navegador (sessão, depois painel; diagnóstico depois das cobranças).
+
+## O que mudou
+
+- Cada leitura (`GET`) agrupa as consultas em um `db.snapshot`: **uma ida ao banco por tela**, com o mesmo resultado. A tela de comunicados faz duas.
+- A sessão fica até 30 s na memória do servidor, só para leituras. Qualquer gravação feita pelo portal limpa essa memória e as gravações sempre conferem a sessão no banco. Uma alteração feita direto no Supabase pode levar até 30 s para valer.
+- `public/navigation.js`: a tela troca na hora com o que já está na memória e é conferida em segundo plano. Só redesenha se algo mudou e se ninguém começou a escrever.
+- Sessão e painel são pedidos juntos ao abrir. O navegador guarda só a informação "já houve login aqui"; nenhum dado pessoal fica salvo.
+- Fotos de perfil ficam 1 h no navegador do próprio usuário.
+- O banco mantém duas conexões abertas (era uma).
+
+## Medições
+
+Postgres local com TLS e 150 ms por ida ao banco, 8 famílias e 56 pedidos. São valores de simulação: servem para comparar antes e depois, não para prever o tempo exato em produção, onde ainda soma o caminho Itumbiara ↔ França.
+
+| Requisição | Antes (idas / ms) | Depois (idas / ms) |
+| --- | --- | --- |
+| Painel da equipe | 28 / 4.265 | 1 / 161 |
+| Painel da família | 6 / 917 | 1 / ~155 |
+| Abrir pedido | 10 / 1.526 | 1 / ~155 |
+| Créditos | 6 / 915 | 1 / ~155 |
+| Sessão | 4 / 611 | 1 / ~155 |
+| Equipe, regulamento, estoque, agenda, financeiro | 3–4 / 455–609 | 1 / ~155 |
+
+Com a sessão fora da memória, soma uma ida.
+
+| Do toque até a tela pronta | Antes | Depois |
+| --- | --- | --- |
+| Família: Projetos ou Fila | ~930 ms | 6–8 ms |
+| Família: abrir pedido | 928 ms | 167 ms (nome e etapa aparecem na hora) |
+| Equipe: Pedidos ou Famílias | ~4.280 ms | 11–18 ms |
+| Equipe: abrir pedido | 4.271 ms | 170 ms |
+| Voltar a uma tela já aberta | 315–4.280 ms | 4–13 ms |
+
+## Celular
+
+- Barra de abas embaixo, com **Criar** no centro para as famílias e um contador do que espera a pessoa.
+- Letras de pelo menos 12 px no conteúdo, botões de 44 px e campos de 16 px (o iPhone não aproxima mais a tela). Antes havia até 98 alvos com menos de 40 px em uma tela e 213 textos abaixo de 12 px no financeiro.
+- Tabelas viram cartões; janelas sobem do rodapé; projetos em uma coluna; Visão geral da equipe mostra primeiro os pedidos.
+- O botão **Voltar** do aparelho volta de tela ou fecha a janela, e recarregar mantém o lugar (`#/projects`, `#/pedido/12`).
+- Sem internet, a tela explica e oferece "Tentar de novo". Um novo pedido começado continua de onde parou se a pessoa trocar de aba.
+
+## Defeito encontrado e corrigido
+
+No Financeiro da família, o gráfico "Mês a mês" nunca aparecia e as barras de categoria saíam todas cheias: usavam estilo embutido, que a política de segurança do site bloqueia. Agora são SVG, e um teste impede a volta de `style="`.
+
+## O que continua custando tempo
+
+- **A distância França ↔ São Paulo.** Aplicação e banco na mesma região reduziria cada ida de ~150 ms para poucos ms. É decisão de infraestrutura e não foi alterada.
+- Gravações (aprovar, concluir) ainda fazem várias idas dentro da transação, de propósito: conferem saldo e etapa na hora.

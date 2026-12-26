@@ -26,20 +26,21 @@ export function createCredits({db,fail,str,integer}){
  const one=(q,...a)=>db.one(q,...a),all=(q,...a)=>db.all(q,...a),run=(q,...a)=>db.run(q,...a);
  const received=async id=>Number((await one(receivedSQL,'project:'+id,'project:'+id+':part:%')).n);
  // Reservado: pedidos aprovados que ainda não terminaram. O valor só sai do saldo ao concluir.
- async function held(fid,exclude=null){
-  const rows=await all("SELECT id,charge FROM projects WHERE family_id=? AND status IN ('queued','printing') AND exempt=0 AND paid=0 AND charge>0",fid);
-  let n=0;for(const p of rows){if(p.id===exclude)continue;n+=Math.max(0,Number(p.charge)-await received(p.id));}
-  return n;
- }
- async function balance(fid,{exclude=null}={}){
-  const total=Number((await one('SELECT COALESCE(SUM(cents),0) n FROM credit_entries WHERE family_id=?',fid)).n),reserved=await held(fid,exclude);
+ // Saldo e reservas vêm numa ida só ao banco, para uma família ou para todas: o banco fica longe do servidor e
+ // uma consulta por pedido deixava o painel da equipe mais lento a cada pedido na fila. `specs` e `read` permitem
+ // buscar estas linhas junto com as da própria tela; `family` é o SQL que encontra a família (ver quota.mjs).
+ const specs=(value=null,family='?')=>{
+  const scope=value===null?'':` AND family_id=${family}`,params=value===null?[]:[value];
+  return {
+   creditTotals:{sql:`SELECT family_id,COALESCE(SUM(cents),0) n FROM credit_entries WHERE 1=1${scope} GROUP BY family_id`,params},
+   creditHeld:{sql:`SELECT p.id,p.family_id,p.charge,(SELECT COALESCE(SUM(c.cents),0) FROM cash_entries c WHERE c.voided_at IS NULL AND (c.source_key='project:' || p.id OR c.source_key LIKE 'project:' || p.id || ':part:%')) received FROM projects p WHERE p.status IN ('queued','printing') AND p.exempt=0 AND p.paid=0 AND p.charge>0${scope.replace('family_id','p.family_id')}`,params}
+  };
+ };
+ function read(d,fid,exclude=null){
+  const total=Number(d.creditTotals.find(t=>t.family_id===fid)?.n||0),reserved=d.creditHeld.filter(p=>p.family_id===fid&&p.id!==exclude).reduce((n,p)=>n+Math.max(0,Number(p.charge)-Number(p.received)),0);
   return {balance:total,held:reserved,available:total-reserved};
  }
- async function balances(){
-  const totals=await all('SELECT family_id,COALESCE(SUM(cents),0) n FROM credit_entries GROUP BY family_id'),out=new Map();
-  for(const f of await all('SELECT id FROM families')){const total=Number(totals.find(t=>t.family_id===f.id)?.n||0),reserved=await held(f.id);out.set(f.id,{balance:total,held:reserved,available:total-reserved});}
-  return out;
- }
+ const balance=async(fid,{exclude=null}={})=>read(await db.snapshot(specs(fid)),fid,exclude);
  // Aprovação e agendamento só seguem se o saldo disponível cobre o valor previsto.
  async function ensure(fid,cents,{exclude=null}={}){
   if(!(cents>0))return;
@@ -61,9 +62,8 @@ export function createCredits({db,fail,str,integer}){
   else if(due===0&&Number(p.exempt)&&got===0&&Number(p.paid))await run('UPDATE projects SET paid=0 WHERE id=?',id);
   return {due,debited:due,...(await balance(p.family_id))};
  }
- async function statement(fid,limit=200){
-  return (await all('SELECT id,kind,cents,description,project_id,created FROM credit_entries WHERE family_id=? ORDER BY created DESC,id DESC LIMIT ?',fid,limit)).map(e=>({id:e.id,kind:e.kind,cents:Number(e.cents),description:e.description,projectId:e.project_id,created:e.created}));
- }
+ const statementSpec=(fid,limit=200)=>({sql:'SELECT id,kind,cents,description,project_id,created FROM credit_entries WHERE family_id=? ORDER BY created DESC,id DESC LIMIT ?',params:[fid,limit]});
+ const entryView=rows=>rows.map(e=>({id:e.id,kind:e.kind,cents:Number(e.cents),description:e.description,projectId:e.project_id,created:e.created}));
  async function adjust(u,b){
   if(!canFinance(u))fail('Ação exclusiva do financeiro.',403);
   const fid=integer(b.familyId,'Família',1,2147483647);if(!(await one('SELECT id FROM families WHERE id=?',fid)))fail('Família não encontrada.',404);
@@ -76,7 +76,7 @@ export function createCredits({db,fail,str,integer}){
  async function view(u,fid){
   if(!u)fail('Entre na sua conta para continuar.',401);
   if(!isTeam(u)&&u.family_id!==fid)fail('Família não encontrada.',404);
-  return {...(await balance(fid)),entries:await statement(fid)};
+  const d=await db.snapshot({...specs(fid),entries:statementSpec(fid)});return {...read(d,fid),entries:entryView(d.entries)};
  }
- return {balance,balances,ensure,sync,statement,adjust,view,received};
+ return {balance,specs,read,ensure,sync,adjust,view,received};
 }

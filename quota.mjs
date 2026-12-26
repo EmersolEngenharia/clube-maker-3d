@@ -25,17 +25,19 @@ export function computeQuota(projects,base,benefits,allocations,month=period(),t
  const result=monthlyUsage(projects,base,month),available=Math.max(0,base-baseUsed-baseHeld)+active.reduce((n,b)=>n+b.remaining,0);
  return {...result,allowance:result.used+result.held+available,available,baseAllowance:base,baseAvailable:Math.max(0,base-baseUsed-baseHeld),giftAvailable:active.reduce((n,b)=>n+b.remaining,0),gifts,activeGifts:active};
 }
+export const familyOfProject='(SELECT family_id FROM projects WHERE id=?)';
 export function createQuota(db){
- async function balance(id){
-  // One database round trip: the app and the database are far apart, so each query costs ~0.1-0.2 s.
-  const d=await db.snapshot({
-   family:{sql:'SELECT allowance FROM families WHERE id=?',params:[id]},
-   projects:{sql:'SELECT * FROM projects WHERE family_id=?',params:[id]},
-   benefits:{sql:"SELECT b.*,t.expires_on FROM benefits b LEFT JOIN benefit_terms t ON t.code=b.code WHERE b.family_id=? AND b.kind='hours'",params:[id]},
-   allocations:{sql:'SELECT a.* FROM benefit_allocations a JOIN projects p ON p.id=a.project_id WHERE p.family_id=? ORDER BY a.code',params:[id]}
-  });
-  return computeQuota(d.projects,d.family[0].allowance,d.benefits,d.allocations);
- }
+ // One database round trip: the app and the database are far apart, so each query costs ~0.1-0.2 s.
+ // `specs` and `read` let a page fetch these rows together with its own. `family` is the SQL that finds the
+ // family from `value`: the id itself, or the family of a project (familyOfProject).
+ const specs=(value,family='?')=>({
+  quotaFamily:{sql:`SELECT allowance FROM families WHERE id=${family}`,params:[value]},
+  quotaProjects:{sql:`SELECT * FROM projects WHERE family_id=${family}`,params:[value]},
+  quotaBenefits:{sql:`SELECT b.*,t.expires_on FROM benefits b LEFT JOIN benefit_terms t ON t.code=b.code WHERE b.family_id=${family} AND b.kind='hours'`,params:[value]},
+  quotaAllocations:{sql:`SELECT a.* FROM benefit_allocations a JOIN projects p ON p.id=a.project_id WHERE p.family_id=${family} ORDER BY a.code`,params:[value]}
+ });
+ const read=d=>computeQuota(d.quotaProjects,d.quotaFamily[0].allowance,d.quotaBenefits,d.quotaAllocations);
+ const balance=async id=>read(await db.snapshot(specs(id)));
  async function reserve(projectId,familyId,included){
   // Called before setting project.included, inside the approval transaction.
   await db.run('DELETE FROM benefit_allocations WHERE project_id=?',projectId);
@@ -43,5 +45,5 @@ export function createQuota(db){
   for(const gift of b.activeGifts){const minutes=Math.min(remaining,gift.remaining);if(minutes)await db.run('INSERT INTO benefit_allocations(project_id,code,minutes) VALUES(?,?,?) ON CONFLICT(project_id,code) DO UPDATE SET minutes=excluded.minutes',projectId,gift.code,minutes);remaining-=minutes;if(!remaining)break;}
   if(remaining)throw new Error('Saldo de bônus insuficiente durante reserva.');
  }
- return {balance,reserve};
+ return {balance,reserve,specs,read};
 }

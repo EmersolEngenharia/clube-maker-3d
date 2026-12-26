@@ -15,19 +15,23 @@ export function createTerms({db,fail,str,body,json,config,broadcasts,clock=()=>n
  async function familyAccepted(fid,version){return Boolean(fid)&&Boolean(await one('SELECT user_id FROM terms_acceptances WHERE version=? AND family_id=? LIMIT 1',version,fid));}
  // Called before booking and before approving a quote. Nothing is blocked while no version was published.
  async function require(fid){const c=await current();if(!c||!fid)return;if(!await familyAccepted(fid,c.version))fail('O responsável da família precisa aceitar o regulamento atual do clube no portal (menu Regulamento) antes de continuar.',403);}
- async function flag(u){if(!u?.family_id)return null;const c=await current();if(!c)return null;const mine=await one('SELECT accepted_at FROM terms_acceptances WHERE version=? AND user_id=?',c.version,u.id);const family=Boolean(mine)||await familyAccepted(u.family_id,c.version);return {version:c.version,mustAccept:guardianLike(u)&&!mine,familyAccepted:family};}
+ const currentSpec={sql:'SELECT version,title,body,published_at FROM terms_versions WHERE published_at IS NOT NULL ORDER BY version DESC LIMIT 1'};
+ const flagSpec=u=>({sql:'SELECT v.version,(SELECT COUNT(*) FROM terms_acceptances a WHERE a.version=v.version AND a.user_id=?) mine,(SELECT COUNT(*) FROM terms_acceptances a WHERE a.version=v.version AND a.family_id=?) family FROM terms_versions v WHERE v.published_at IS NOT NULL ORDER BY v.version DESC LIMIT 1',params:[u?.id??-1,u?.family_id??-1]});
+ function readFlag(rows,u){const c=rows[0];if(!u?.family_id||!c)return null;const mine=Number(c.mine)>0;return {version:c.version,mustAccept:guardianLike(u)&&!mine,familyAccepted:mine||Number(c.family)>0};}
+ async function flag(u){const s=flagSpec(u);return u?.family_id?readFlag(await all(s.sql,...s.params),u):null;}
  // A first draft built from the rules the portal already applies. It is never published on its own.
  async function seed(){if(await one('SELECT version FROM terms_versions LIMIT 1'))return;await run('INSERT INTO terms_versions(version,title,body,created,updated) VALUES(1,?,?,?,?)','Regulamento do Clube Maker 3D Emersol',draftText(await config()),stamp(),stamp());}
- const draft=()=>one('SELECT version,title,body,updated FROM terms_versions WHERE published_at IS NULL ORDER BY version DESC LIMIT 1');
+ const draftSQL='SELECT version,title,body,updated FROM terms_versions WHERE published_at IS NULL ORDER BY version DESC LIMIT 1',draft=()=>one(draftSQL);
  async function admin(){
-  const c=await current(),d=await draft();
-  const versions=await all('SELECT v.version,v.title,v.published_at,u.name published_by,(SELECT COUNT(*) FROM terms_acceptances a WHERE a.version=v.version) accepted FROM terms_versions v LEFT JOIN users u ON u.id=v.published_by WHERE v.published_at IS NOT NULL ORDER BY v.version DESC');
-  const families=c?await all('SELECT f.id,f.name,(SELECT a.name FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=? ORDER BY a.accepted_at LIMIT 1) accepted_by,(SELECT MIN(a.accepted_at) FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=?) accepted_at FROM families f ORDER BY f.name',c.version,c.version):[];
+  const published='(SELECT MAX(version) FROM terms_versions WHERE published_at IS NOT NULL)';
+  const {current:[c],draft:[d],versions,...rest}=await db.snapshot({current:currentSpec,draft:{sql:draftSQL},versions:{sql:'SELECT v.version,v.title,v.published_at,u.name published_by,(SELECT COUNT(*) FROM terms_acceptances a WHERE a.version=v.version) accepted FROM terms_versions v LEFT JOIN users u ON u.id=v.published_by WHERE v.published_at IS NOT NULL ORDER BY v.version DESC'},
+   families:{sql:`SELECT f.id,f.name,(SELECT a.name FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published} ORDER BY a.accepted_at LIMIT 1) accepted_by,(SELECT MIN(a.accepted_at) FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published}) accepted_at FROM families f ORDER BY f.name`}});
+  const families=c?rest.families:[];
   return {current:view(c),draft:d?{version:d.version,title:d.title,body:d.body,updated:d.updated}:null,versions:versions.map(v=>({...v,accepted:Number(v.accepted)})),families:families.map(f=>({id:f.id,name:f.name,acceptedBy:f.accepted_by||null,acceptedAt:f.accepted_at||null}))};
  }
  async function route(req,res,path,method,u){
   if(!path.startsWith('/api/terms'))return false;
-  if(path==='/api/terms'&&method==='GET'){json(res,{current:view(await current()),...(await flag(u)||{mustAccept:false,familyAccepted:false}),canManage:isAdmin(u)});return true;}
+  if(path==='/api/terms'&&method==='GET'){const d=await db.snapshot({current:currentSpec,flag:flagSpec(u)});json(res,{current:view(d.current[0]),...(readFlag(d.flag,u)||{mustAccept:false,familyAccepted:false}),canManage:isAdmin(u)});return true;}
   if(path==='/api/terms/admin'&&method==='GET'){if(!isAdmin(u))fail('Ação exclusiva da administração.',403);json(res,await admin());return true;}
   if(method!=='POST')return false;
   const b=await body(req);
@@ -59,5 +63,5 @@ export function createTerms({db,fail,str,body,json,config,broadcasts,clock=()=>n
   }
   return false;
  }
- return {route,require,flag,seed};
+ return {route,require,flag,flagSpec,readFlag,seed};
 }

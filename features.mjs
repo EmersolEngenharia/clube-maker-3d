@@ -89,7 +89,8 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
   if(photo&&method==='GET'){
    const owner=await one('SELECT u.id,u.family_id,p.photo_key,p.photo_mime FROM users u JOIN user_preferences p ON p.user_id=u.id WHERE u.id=?',Number(photo[1]));
    if(!owner||!owner.photo_key||!(owner.id===u.id||isTeam(u)||(u.family_id&&owner.family_id===u.family_id)))fail('Foto não encontrada.',404);
-   const bytes=await storage.get(owner.photo_key);res.writeHead(200,{'Content-Type':owner.photo_mime});res.end(bytes);return true;
+   const etag='"'+hash(owner.photo_key).slice(0,24)+'"',cache={'Cache-Control':'private, max-age=3600, stale-while-revalidate=86400',Vary:'Cookie',ETag:etag};if(req.headers['if-none-match']===etag){res.writeHead(304,cache);res.end();return true;}
+   const bytes=await storage.get(owner.photo_key);res.writeHead(200,{'Content-Type':owner.photo_mime,...cache});res.end(bytes);return true;
   }
   const fam=path.match(/^\/api\/families\/(\d+)\/edit$/);
   if(fam&&method==='POST'){
@@ -158,7 +159,7 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
    // Range support lets browsers seek short videos without a second public URL.
    let start=0,end=bytes.length-1,status=200;const range=req.headers.range;
    if(range){const m=range.match(/^bytes=(\d+)-(\d*)$/);if(!m){res.writeHead(416,{'Content-Range':`bytes */${bytes.length}`});res.end();return true;}start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;if(start>end){res.writeHead(416,{'Content-Range':`bytes */${bytes.length}`});res.end();return true;}status=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${bytes.length}`);}
-   res.writeHead(status,{'Content-Type':f.mime,'Accept-Ranges':'bytes','Content-Length':end-start+1,'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(f.name).replace(/'/g,'%27')}`});res.end(bytes.subarray(start,end+1));return true;
+   res.writeHead(status,{'Content-Type':f.mime,'Cache-Control':'private, max-age=86400',Vary:'Cookie','Accept-Ranges':'bytes','Content-Length':end-start+1,'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(f.name).replace(/'/g,'%27')}`});res.end(bytes.subarray(start,end+1));return true;
   }
   return false;
  }
