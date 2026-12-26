@@ -1,0 +1,101 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Como usar o simulador de orçamento (vertical)</title>
+<style>
+*{box-sizing:border-box;margin:0}body{width:1080px;height:1920px;overflow:hidden;background:#101c32;color:#f1f6ff;font-family:Inter,sans-serif}
+#palco,.cena,.abs{position:absolute}#palco{inset:0;overflow:hidden}.cena{inset:0;visibility:hidden}.abs{transform-origin:50% 50%}
+h1{font-size:116px;line-height:1.04;letter-spacing:-4px;font-weight:800}h2{font-size:82px;line-height:1.06;letter-spacing:-3px;font-weight:800}
+.sub{font-size:38px;line-height:1.4;color:#b0bfd5;font-weight:500}.passo{font-size:30px;font-weight:700;color:#57e1e5}
+.cartao{background:#1a2c48;border:2px solid #344866;border-radius:32px}
+.rot{font-size:28px;color:#b0bfd5;font-weight:600}.val{font-size:42px;font-weight:750;letter-spacing:-1px}
+.botao{background:#57e1e5;color:#142743;border-radius:26px;font-weight:800;font-size:42px;display:flex;align-items:center;justify-content:center;gap:20px;white-space:nowrap}
+.num{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;font-size:38px;font-weight:800;background:#1a2c48;border:3px solid #344866;color:#b0bfd5}
+.ic{width:92px;height:92px;border-radius:26px;display:grid;place-items:center;background:#203d53;color:#57e1e5}.ic svg{width:54px;height:54px}
+svg.l{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.chip{border:3px solid #344866;border-radius:20px;padding:12px 24px;font-size:30px;font-weight:650;color:#b0bfd5;white-space:nowrap}
+.linha{display:flex;align-items:center;justify-content:space-between}
+.meio{text-align:center}
+#fone{left:36px;top:470px;width:1007px;height:2207px;border-radius:92px;background:#0b1526;border:3px solid #41587c;transform-origin:50% 0;box-shadow:0 30px 90px #0009}
+#tela{left:13px;top:13px;width:975px;height:2175px;border-radius:78px;overflow:hidden;background:#f5f9ff}
+#pag,#pag img{position:absolute;left:0;top:0}#pag{width:975px}#pag img{width:975px;display:none}
+#barra{left:0;top:0;width:975px;height:66px;background:#fff}#barra:after{content:'';position:absolute;left:387px;top:18px;width:200px;height:34px;border-radius:20px;background:#0b1526}
+#topo{left:0;top:65px;width:975px}#abas{left:0;bottom:0;width:975px}
+.anel{border:9px solid #ff6328;border-radius:34px;opacity:0}
+#dedo{left:-65px;top:-65px;width:130px;height:130px;border-radius:50%;background:#ff632866;border:8px solid #ff6328}
+.selo{background:#ffcf54;color:#142743;border-radius:40px;display:grid;place-content:center;text-align:center;box-shadow:0 24px 60px #0008}.selo small{display:block;font-size:38px;font-weight:700;color:#5b4300}.selo b{display:block;font-size:118px;line-height:1.08;font-weight:850;letter-spacing:-5px}
+.ficha{border-radius:30px;display:flex;align-items:center;justify-content:center;gap:20px;font-size:42px;font-weight:800;white-space:nowrap}
+</style><div id="palco"></div><script src="../../work/video-simulador/telas/telas.js"></script>
+<script>
+const $=id=>document.getElementById(id),lim=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),mix=(a,b,k)=>a+(b-a)*k;
+const sai=k=>1-(1-k)**3,vai=k=>k<.5?4*k**3:1-(-2*k+2)**3/2,mola=k=>k===0?0:1+2.2*(k-1)**3+1.2*(k-1)**2;
+const pr=(t,a,d=.5,e=sai)=>e(lim((t-a)/d)),reais=v=>'R$ '+v.toFixed(2).replace('.',',');
+function por(id,{x=0,y=0,s=1,r=0,o=1}={}){const e=typeof id==='string'?$(id):id;e.style.transform=`translate(${x}px,${y}px) rotate(${r}deg) scale(${s})`;e.style.opacity=o;}
+const surge=(id,t,a,{dy=0,dx=0,d=.55}={})=>{const k=pr(t,a,d,mola),o=lim((t-a)/.18);por(id,{s:dy||dx?1:mix(.6,1,k),y:dy*(1-k),x:dx*(1-k),o});};
+const P={plus:'M12 5v14M5 12h14',lamp:'M9 18h6M10 21h4M8.5 15a6 6 0 1 1 7 0c-.7.6-1 1.2-1 2h-5c0-.8-.3-1.4-1-2Z',cube:'m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12v9M12 12 4 7.5',link:'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2',check:'m5 12.5 4.5 4.5L19 7.5',help:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 17h.01',send:'M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z',wallet:'M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Zm0 0a2 2 0 0 1 2-2h10v2M16 13.5h.01',printer:'M4 21V3h16v18M4 21h16M4 7h16M10 7v3l2 2 2-2V7M8 21v-3h8v3',shield:'M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6l-7-3Z',x:'M6 6l12 12M18 6 6 18',queue:'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'};
+const ic=(n,s='')=>`<svg class="l" viewBox="0 0 24 24" ${s}><path d="${P[n]}"/></svg>`;
+// Foguete da marca (public/brand-icon.svg), em pé; a cor do corpo pode mudar.
+const foguete=(id,w,extra='')=>`<svg id="${id}" class="abs" width="${w}" viewBox="60 4 136 252" ${extra}><g stroke="#0b1526" stroke-width="6" stroke-linejoin="round"><path d="M102 171Q73 178 70 217L104 199M154 171Q183 178 186 217L152 199" fill="#13c4d0"/><g class="fogo"><path d="M109 215Q95 239 128 250Q160 235 147 215" fill="#ff6328"/><path d="M119 216Q111 231 128 239Q143 230 137 216" fill="#ffcf54" stroke="none"/></g><path d="M104 178H152V216H104Z" fill="#438fd0"/><path class="corpo" d="M128 14Q72 61 94 179H162Q184 61 128 14Z" fill="#ff6328"/><path d="M128 14Q101 37 94 68H162Q155 37 128 14Z" fill="#13c4d0"/><path d="M94 151H162V179H94Z" fill="#ffcf54"/><circle cx="128" cy="110" r="25" fill="#13c4d0"/><circle cx="128" cy="110" r="14" fill="#162846" stroke="none"/><path d="M128 170V216" stroke-width="12" stroke-linecap="round"/></g></svg>`;
+const B=(id,x,y,w,h,html='',cls='',st='')=>`<div id="${id}" class="abs ${cls}" style="left:${x}px;top:${y}px;width:${w}px;${h?`height:${h}px;`:''}${st}">${html}</div>`;
+// Telas reais do portal (telas.mjs). K: pixels do vídeo por pixel de CSS; o conteúdo começa abaixo da barra de status (26 px).
+const K=2.5,BARRA=26,pasta='../../work/video-simulador/telas/';
+const titulo=(id,t)=>B(id+'-t',40,268,1000,0,`<h2>${t}</h2>`,'meio');
+const html={
+abertura:()=>B('a-t',40,200,1000,0,'<h1>Quanto custa?</h1>','meio')+B('a-u',40,335,1000,0,'<h1 style="color:#ffcf54">Por quanto<br>vender?</h1>','meio')+
+ `<svg id="a-imp" class="abs" style="left:260px;top:850px" width="560" height="780" viewBox="0 0 560 780"><g fill="none" stroke="#344866" stroke-width="16" stroke-linejoin="round"><path d="M30 740V30H530V740"/></g><path d="M0 736H560V764H0Z" fill="#344866"/><path d="M110 716H450V736H110Z" fill="#57e1e5"/><g id="a-eixo"><path d="M30 0H530" stroke="#b0bfd5" stroke-width="10"/><g id="a-bico"><path d="M-46-34H46V26H18L0 52-18 26H-46Z" fill="#ffcf54" stroke="#0b1526" stroke-width="6" stroke-linejoin="round"/></g></g></svg>`+
+ `<div id="a-clip" class="abs" style="left:405px;top:1027px;width:270px;height:540px;overflow:hidden"><div class="abs" style="left:0;bottom:0;width:270px;height:500px">${foguete('a-f',270,'style="left:0;top:0"')}</div></div>`,
+abrir:()=>titulo('b','Abra o simulador'),
+peca:()=>titulo('p','Diga qual é a peça'),
+custo:()=>titulo('c','Veja quanto custa')+B('c-s',180,1490,720,250,'<small>Custo bruto de cada peça</small><b>R$ 18,50</b>','selo'),
+preco:()=>titulo('v','Escolha o seu preço')+B('v-s',180,1480,720,250,'<small>Seu lucro por peça</small><b>R$ 31,40</b>','selo'),
+imagem:()=>titulo('i','Mande o orçamento')+`<div id="i-veu" class="abs" style="left:0;top:400px;width:1080px;height:1520px;background:#101c32"></div><img id="i-img" class="abs" src="${pasta}orcamento.png" style="left:160px;top:420px;width:760px;border-radius:44px;box-shadow:0 30px 90px #000a">`+
+ B('i-k0',160,1410,760,116,ic('check','width="58" height="58" style="stroke-width:3.2"')+'O cliente vê o preço','ficha','background:#57e1e5;color:#142743')+B('i-k1',160,1550,760,116,ic('shield','width="54" height="54" style="stroke-width:2.4"')+'O custo fica com você','ficha','background:#ffcf54;color:#142743'),
+final:()=>B('f-t',40,250,1000,0,'<h1>Simples<br>assim!</h1>','meio')+foguete('f-f',330,'style="left:375px;top:610px"')+Array.from({length:26},(_,i)=>`<div id="f-c${i}" class="abs" style="left:530px;top:900px;width:${18+i%3*8}px;height:${18+i%2*14}px;border-radius:${i%3?6:50}px;background:${['#57e1e5','#ffcf54','#ff6328','#438fd0'][i%4]}"></div>`).join('')+
+ B('f-b',130,1330,820,150,ic('wallet','width="62" height="62" style="stroke-width:2.2"')+'Simulador de orçamento','botao','font-size:50px')+B('f-s',40,1520,1000,0,'<b style="color:#f1f6ff;font-size:46px">maker3d.emersol.ai</b><br>No menu e na tela inicial','sub meio')
+};
+let C,q,G,passos,rolagens,toques,aneis; // G('cena','trecho'): segundo do vídeo em que o trecho é falado.
+const puxa=(id,t,a=.1)=>surge(id,t,a,{dy:60});
+const anima={
+abertura(t){surge('a-t',t,.15,{dy:90});surge('a-u',t,q('abertura','E por quanto'),{dy:90});por('a-imp',{y:(1-pr(t,.2,.8))*200,o:lim((t-.2)/.3)});
+ const k=lim((t-.9)/6.6),alt=500*k,x=Math.sin(t*9)*(k<1&&k>0?105:0)*(k>.75?1-(k-.75)*2.6:1);$('a-clip').style.clipPath=`inset(${540-alt}px 0 0 0)`;
+ const sobe=k>=1?pr(t,7.6,.6,vai)*120:0;$('a-eixo').setAttribute('transform',`translate(0 ${716-alt-40-sobe})`);$('a-bico').setAttribute('transform',`translate(${280+x} 0)`);},
+abrir(t){puxa('b-t',t);},peca(t){puxa('p-t',t);},
+custo(t){puxa('c-t',t);selo('c-s',t,q('custo','dezoito reais'));},
+preco(t){puxa('v-t',t);selo('v-s',t,q('preco','lucro')+.35);},
+imagem(t){puxa('i-t',t);const a=q('imagem','O cliente')-.45,k=pr(t,a,.7,mola),o=lim((t-a)/.2);por('i-veu',{o:lim((t-a)/.4)*.94});por('i-img',{y:900*(1-k),s:mix(.45,1,k),r:-10*(1-k),o});surge('i-k0',t,q('imagem','vê só'),{dy:80});surge('i-k1',t,q('imagem','O custo'),{dy:80});},
+final(t){surge('f-t',t,.15,{dy:90});surge('f-b',t,q('final','Abra')-.05,{dy:70});surge('f-s',t,q('final','Abra')+.25,{dy:50});const u=pr(t,.1,.9,mola);por('f-f',{y:(1-u)*1100+Math.sin(t*2.4)*14,r:mix(0,10,u)+Math.sin(t*1.8)*2});
+ document.querySelector('#f-f .fogo').setAttribute('transform',`translate(128 214) scale(${1+Math.sin(t*22)*.08} ${1.25+Math.sin(t*31)*.22}) translate(-128 -214)`);
+ for(let i=0;i<26;i++){const k=lim((t-.55)/1.9),a=i*2.4,d=260+(i*97)%330;por('f-c'+i,{x:Math.cos(a)*d*sai(k),y:Math.sin(a)*d*sai(k)+k*k*240,r:k*(200+i*40),s:1-k*.3,o:t<.55?0:1-lim((k-.7)/.3)});}
+ const b=q('final','e mande');if(t>b)por('f-b',{s:1+Math.max(0,Math.sin((t-b)*4))*.03});}
+};
+function selo(id,t,a){const k=pr(t,a,.5,mola);por(id,{s:mix(.4,1,k)*(1+Math.sin(lim((t-a-.6)/.4)*Math.PI)*.05),r:-4*k,o:lim((t-a)/.12)});}
+const ordem=['abertura','abrir','peca','custo','preco','imagem','final'],tons=['#1b4a60','#1b4a60','#4a3a6b','#5c4a1c','#1d5a4c','#5a3524','#1b4a60'];
+function roteiro(){
+ const p=(tela,k)=>TELAS[tela].pos[k],tecla=(nome,n,a,passo)=>Array.from({length:n},(_,i)=>[a+i*passo,nome+(i+1)]);
+ const abre=G('abrir','Definir')+1,dobro=G('preco','como o dobro')+.35,foto=G('imagem','a foto')+.5,envia=G('imagem','Compartilhar')+.45;
+ const nome=G('peca','o nome'),qtd=G('peca','a quantidade')+.45,min=G('custo','em minutos'),peso=G('custo','o peso')+.2,fil=G('custo','O filamento'),pronto=G('custo','E pronto'),valor=G('preco','digite');
+ // Qual tela aparece a partir de cada instante.
+ passos=[[0,'inicio'],[abre+.15,'vazio'],...tecla('nome',12,nome,.085),[qtd,'q1'],...tecla('m',3,min,.2),...tecla('g',2,peso,.25),[fil,'kilo'],[pronto,'custo'],[dobro+.1,'dobro'],...tecla('v',5,valor+.1,.22),[G('preco','O seu lucro'),'lucro'],[foto+.25,'foto']];
+ // Rolagem da página, em pixels de CSS.
+ rolagens=[[0,0],[abre-1.5,175],[abre+.14,175,0],[abre+.15,0,0],[C[2].comeco,135],[C[3].comeco,312],[pronto,510],[C[4].comeco,845],[C[5].comeco,1190],[envia-1.05,1350]];
+ toques=[[abre,p('inicio','botao')],[nome-.25,p('vazio','nome')],[qtd-.2,p('nome12','q')],[min-.25,p('q1','m')],[peso-.25,p('m3','g')],[dobro,p('custo','dobro')],[valor-.1,p('dobro','venda')],[foto,p('lucro','foto')],[envia,p('foto','enviar')]];
+ const h=p('m3','h'),m=p('m3','m');
+ aneis=[[G('abrir','Você não'),C[2].comeco,[20,140,350,42]],[G('custo','ou em horas'),peso-.4,[h[0],h[1],m[0]+m[2]-h[0],h[3]]],[fil+.1,pronto-.1,p('kilo','kilo')],[G('custo','o custo bruto'),C[4].comeco,p('custo','total')],[G('preco','O seu lucro'),C[5].comeco,p('lucro','lucro')]];
+}
+window.montar=async cenas=>{C=cenas;q=(id,s)=>{const c=C.find(c=>c.id===id),i=c.texto.indexOf(s);if(i<0)throw new Error(`"${s}" não está na fala ${id}`);return c.fala+c.inicio[i];};G=(id,s)=>C.find(c=>c.id===id).comeco+q(id,s);roteiro();
+ $('palco').innerHTML=`<div id="bolha" class="abs" style="left:90px;top:700px;width:900px;height:900px;border-radius:50%"></div><svg class="abs" width="1080" height="1920" id="aneis" fill="none" stroke="#1d3050" stroke-width="3">${[0,1,2,3,4,5,6].map(i=>`<circle cx="0" cy="1920" r="${260+i*150}"/>`).join('')}</svg>`+
+ `<div id="fone" class="abs"><div id="tela" class="abs"><div id="pag">${Object.keys(TELAS).map(n=>`<img id="t-${n}" decoding="sync" src="${pasta}${n}.png">`).join('')}${aneis.map(([,,r],i)=>`<div id="anel${i}" class="abs anel" style="left:${(r[0]-9)*K}px;top:${(r[1]-7)*K}px;width:${(r[2]+18)*K}px;height:${(r[3]+14)*K}px"></div>`).join('')}<div id="dedo" class="abs"></div></div><div id="barra" class="abs"></div><img id="topo" class="abs" src="${pasta}topo.png"><img id="abas" class="abs" src="${pasta}abas.png"></div></div>`+
+ ordem.map(id=>`<div class="cena" id="cena-${id}">${html[id]()}</div>`).join('')+[1,2,3,4,5].map(n=>B('num'+n,0,0,84,84,'','num')).join('')+[0,1,2].map(i=>`<div id="faixa${i}" class="abs" style="left:-1500px;top:-300px;width:1200px;height:2600px;background:${['#57e1e5','#ffcf54','#ff6328'][i]}"></div>`).join('');
+ await Promise.all([...document.images].map(i=>i.decode()));};
+window.quadro=T=>{let n=C.findIndex(c=>T<c.comeco+c.dur);if(n<0)n=C.length-1;const c=C[n],t=T-c.comeco;
+ ordem.forEach((id,i)=>{const el=$('cena-'+id);el.style.visibility=i===n||(i===n-1&&t<.3)?'visible':'hidden';if(i===n){el.style.transform='';el.style.opacity=1;anima[id](t);}else if(i===n-1&&t<.3){const corte=n===1||n===6;el.style.opacity=corte?(t<.1?1:0):1-lim(t/.2);}});
+ $('bolha').style.background=tons[n];por('bolha',{x:Math.sin(T*.5)*40,y:Math.cos(T*.4)*30,s:1+Math.sin(T*.8)*.03,o:.55});por('aneis',{x:Math.sin(T*.25)*40,y:Math.cos(T*.2)*30});
+ // Celular: aparece inteiro e a câmera chega perto antes do primeiro toque.
+ const c1=C[1].comeco,perto=pr(T,toques[0][0]-1.6,.9,vai);$('fone').style.visibility=n>=1&&n<6?'visible':'hidden';por('fone',{y:(1-pr(T,c1+.1,.8,mola))*1500,s:mix(.64,1,perto)});
+ let atual=passos[0][1];for(const [a,nome] of passos)if(T>=a)atual=nome;for(const nome in TELAS)$('t-'+nome).style.display=nome===atual?'block':'none';$('abas').style.visibility=atual==='inicio'?'visible':'hidden';
+ let y=0;for(const [a,alvo,d=.7] of rolagens)if(T>=a)y=mix(y,alvo,d?pr(T,a,d,vai):1);
+ const troca=passos[1][0],e=T>=troca?pr(T,troca,.35):1;por('pag',{x:(1-e)*300,y:(BARRA-y)*K,o:mix(.2,1,e)});
+ let d=null;for(const [a,r] of toques)if(T>a-.45&&T<a+.45)d=[a,r];if(d){const [a,r]=d,k=pr(T,a-.45,.35);por('dedo',{x:(r[0]+Math.min(r[2]/2,140))*K,y:(r[1]+r[3]/2)*K+(1-k)*160,s:T<a?mix(1.3,1,k):mix(.75,1.5,sai(lim((T-a)/.4))),o:T<a?lim((T-a+.45)/.15):1-lim((T-a-.1)/.3)});}else por('dedo',{o:0});
+ aneis.forEach(([a,f],i)=>por('anel'+i,{s:mix(1.12,1,pr(T,a,.4,mola))*(1+Math.sin(lim((T-a-.5)/.5)*Math.PI)*.02),o:lim((T-a)/.12)*(1-lim((T-f)/.15))}));
+ // Os cinco números nascem na abertura e viram a barra de progresso.
+ const a=q('abertura','em cinco'),viagem=n===0?0:pr(T,c1,.7,vai);for(let i=1;i<=5;i++){const el=$('num'+i),k=n===0?pr(t,a+(i-1)*.14,.5,mola):1,feito=n>i,ativo=n===i;por(el,{x:mix(218+(i-1)*140,298+(i-1)*100,viagem),y:mix(690,140,viagem),s:k*mix(1.25,ativo?1:.8,viagem),o:n===0?lim((t-a-(i-1)*.14)/.1):n===6?1-lim(t/.3):1});el.innerHTML=feito?ic('check','width="50" height="50" style="stroke-width:3.2"'):i;el.style.background=ativo?'#ffcf54':feito?'#57e1e5':'#1a2c48';el.style.borderColor=ativo?'#ffcf54':feito?'#57e1e5':'#344866';el.style.color=ativo||feito?'#142743':'#b0bfd5';}
+ for(let i=0;i<3;i++){let k=0;for(const m of [C[1].comeco,C[6].comeco])if(T>m-.55&&T<m+.75)k=lim((T-m+.55-i*.09)/1.0);por('faixa'+i,{x:mix(0,3300,vai(k)),r:8});}
+};
+</script></html>

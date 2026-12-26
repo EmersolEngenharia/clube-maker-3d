@@ -26,3 +26,18 @@ node scripts/video-orcamento/gerar.mjs           # vídeo completo; leva alguns 
 
 `gerar.mjs` precisa de ffmpeg, Playwright e da fonte Inter instalada. O MP4 fica fora do gzip/brotli e aceita
 `Range` (`sendMedia` em `server.mjs`), que o Safari exige para tocar.
+
+## Vídeo vertical do simulador (9:16)
+
+"Como usar o simulador", 1080×1920, com a mesma voz, trilha e estilo. As telas são as do portal, fotografadas no tamanho
+de um celular com banco temporário e dados fictícios; se o simulador mudar, rode de novo. Fica em `scripts/video-simulador/`.
+
+```sh
+export VIDEO=video-simulador
+NODE_USE_ENV_PROXY=1 ELEVENLABS_API_KEY=... node scripts/video-orcamento/narrar.mjs   # só as falas que mudaram
+node scripts/video-simulador/telas.mjs                  # fotografa o simulador
+node scripts/video-orcamento/gerar.mjs 15 47 74         # quadros de conferência em work/video-simulador/
+node scripts/video-orcamento/gerar.mjs                  # public/como-usar-o-simulador.{mp4,vtt,jpg}
+```
+
+No portal, abre pelo botão **Ver como usar**, na página do simulador (o botão não aparece nas telas fotografadas).

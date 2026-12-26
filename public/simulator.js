@@ -32,7 +32,7 @@ function simulatorImageHtml(){
  <div class="quote-actions">${btn(icon('share')+' Compartilhar','simulator-share','')}${btn(icon('download')+' Baixar imagem','simulator-download','secondary small')}${btn(icon('file')+' Texto','simulator-copy','secondary small')}${btn('Recomeçar','simulator-reset','secondary small')}</div><p class="field-help">O cliente vê só o preço de venda. O custo não aparece na imagem.</p>`;
 }
 function simulatorPage(){
- return `${header('QUANTO CUSTA E POR QUANTO VENDER?','Simulador de orçamento','Descubra o custo, escolha o preço e gere a imagem. Não precisa criar um projeto.')}
+ return `${header('QUANTO CUSTA E POR QUANTO VENDER?','Simulador de orçamento','Descubra o custo, escolha o preço e gere a imagem. Não precisa criar um projeto.',btn(icon('video')+' Ver como usar','simulator-video','secondary'))}
  <div class="grid two simulator-page"><form class="simulator-form" autocomplete="off">
  <section class="card"><h2>1. A peça</h2><div class="simulator-fields wide-first"><label>Nome da peça<input name="name" maxlength="80" value="${esc(simulatorState().name)}" placeholder="Ex.: chaveiro com nome"></label>${simulatorField('Quantidade','q','un.','max="1000" step="1"')}</div></section>
  <section class="card"><h2>2. O custo de cada peça</h2><div class="simulator-fields">${simulatorTimeFields()}${simulatorWeight()}</div><p class="field-help">Pode usar só os minutos: 150 min é o mesmo que 2 h 30 min. O tempo e o peso aparecem no MakerWorld ou no fatiador.</p><div class="simulator-fields two">${simulatorKilo()}${simulatorField('Hora da impressora','hour','R$/h','max="10000" step="0.01"')}</div><div data-simulator="cost" aria-live="polite">${simulatorCostHtml()}</div></section>
@@ -75,6 +75,7 @@ function quoteLessonHtml(){
  <div class="row section">${team?btn('Entendi!','close'):btn('Criar projeto '+icon('arrow'),'lesson-new')+btn('Abrir o simulador','simulator-open','secondary')}</div></article>`;
 }
 async function simulatorAction(action,target){
+ if(action==='simulator-video'){modal('Como usar o simulador',`<video class="simulator-video" controls playsinline preload="none" poster="/como-usar-o-simulador.jpg" width="1080" height="1920" aria-label="Vídeo: como usar o simulador em cinco passos"><source src="/como-usar-o-simulador.mp4" type="video/mp4"><track kind="captions" src="/como-usar-o-simulador.vtt" srclang="pt-BR" label="Português"></video>`);$('#dialog video').play().catch(()=>{});return true;}
  if(action==='lesson-new'){close();await act('new',target);return true;}
  if(action==='simulator-open'){if($('#dialog').open)close();await goTo('simulator');return true;}
  if(action==='simulator-reset'){state.simulator=simulatorBlank();if(state.pricingPhoto)URL.revokeObjectURL(state.pricingPhoto);state.pricingPhoto=null;render();return true;}
