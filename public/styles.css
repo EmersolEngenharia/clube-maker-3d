@@ -54,3 +54,10 @@
 .main:has(.pa-head){padding-top:20px}
 
 .pa-tools{grid-template-columns:2fr 1fr 1fr 1fr 1.2fr!important}@media(max-width:760px){.pa-tools{grid-template-columns:1fr 1fr!important}}
+
+/* Visão geral: números na mesma altura, tabela sem quebra e rosca legível. */
+.ov-kpis{grid-auto-rows:auto}.ov-kpi{grid-row:span 3;grid-template-rows:subgrid;row-gap:2px;align-items:start}
+.ov-rev-table td.ov-name{display:table-cell;padding-left:17px}.ov-name .ov-sw{margin:0 7px 0 -17px}
+.ov-rev-table th+th,.ov-rev-table td+td{padding-left:12px;white-space:nowrap}
+.ov-rev .ov-center .ov-donut{height:120px;max-height:none}.ov-rev .ov-center{flex:none;margin-bottom:8px}
+@media(min-width:1101px){.ov{grid-template-rows:auto auto minmax(min-content,1.2fr) minmax(190px,1fr)}.ov-pie .ov-donut{max-height:150px}}
