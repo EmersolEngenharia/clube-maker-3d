@@ -32,6 +32,7 @@ test('créditos: saldo insuficiente bloqueia, reserva na aprovação, débito ao
  assert.deepEqual({balance:empty.balance,held:empty.held,available:empty.available,entries:empty.entries},{balance:0,held:0,available:0,entries:[]});
  await other('/billing/credits?family='+family.id,undefined,404);
  assert.deepEqual((await guardian('/dashboard')).credits,{balance:0,held:0,available:0});
+ assert.equal((await guardian('/dashboard')).creditsStarted,false);
 
  // 2 h a R$ 5 + 100 g de PLA a R$ 120/kg = R$ 10 + R$ 12 = R$ 22.
  async function quoted(name,minutes=120,grams=100){const p=await guardian('/projects',{name,description:'Peça',participant:'Ana',kind:'idea',size:'Pequeno',color:'Azul',quantity:1});await guardian(`/projects/${p.id}/submit`,{});await admin(`/projects/${p.id}/quote`,{minutes,grams,material:'PLA',note:'Pronta.'});return {id:p.id,view:await guardian(`/projects/${p.id}`)};}
@@ -128,6 +129,7 @@ test('créditos: saldo insuficiente bloqueia, reserva na aprovação, débito ao
  // Mensalidade registrada à mão pelo financeiro também entra nos créditos.
  await admin('/payments',{familyId:family.id,description:'Mensalidade de dezembro',cents:15000,requestKey:'manual-fee-dec-0001'});
  assert.equal((await guardian('/billing/credits')).balance,33900);
+ assert.equal((await guardian('/dashboard')).creditsStarted,true);
  const team=await admin('/dashboard');
  assert.equal(team.families.find(f=>f.id===family.id).credits.balance,33900);
  assert.equal(team.families.find(f=>f.id===rival.id).credits.available,19250);
