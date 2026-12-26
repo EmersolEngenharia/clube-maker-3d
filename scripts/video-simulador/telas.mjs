@@ -15,7 +15,7 @@ try{
  const tel={viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true,bypassCSP:true,locale:'pt-BR'},equipe=await b.newContext(),c=await b.newContext(tel);
  const api=async(x,p,data)=>{const r=await x.request.post(base+'/api'+p,{data});if(!r.ok())throw new Error(p+' '+await r.text());return r.json();};
  await api(equipe,'/setup',{name:'Equipe',email:'equipe@exemplo.test',password:senha});const f=await api(equipe,'/families',{name:'Família Teste',plan:'monthly'}),i=await api(equipe,'/invites',{familyId:f.id,role:'learner'});await api(c,'/register',{token:i.token,name:'Helena',email:'helena@exemplo.test',password:senha});
- const p=await c.newPage();p.setDefaultTimeout(8000);await p.goto(base);await p.locator('#simulator').waitFor();await p.waitForTimeout(500);
+ const p=await c.newPage();p.setDefaultTimeout(8000);await p.goto(base);await p.addStyleTag({content:'[data-action=simulator-video]{display:none!important}'});await p.locator('#simulator').waitFor();await p.waitForTimeout(500);
  await p.locator('.topbar').screenshot({path:join(out,'topo.png')});await p.locator('.tabbar').screenshot({path:join(out,'abas.png')});
  const estilo='.topbar,.tabbar,#toast{visibility:hidden!important}*{caret-color:transparent!important;animation:none!important;transition:none!important}';
  // Cada estado guarda a página inteira e onde está cada elemento, em pixels de CSS.

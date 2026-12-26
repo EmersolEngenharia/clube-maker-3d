@@ -37,7 +37,7 @@ export VIDEO=video-simulador
 NODE_USE_ENV_PROXY=1 ELEVENLABS_API_KEY=... node scripts/video-orcamento/narrar.mjs   # só as falas que mudaram
 node scripts/video-simulador/telas.mjs                  # fotografa o simulador
 node scripts/video-orcamento/gerar.mjs 15 47 74         # quadros de conferência em work/video-simulador/
-node scripts/video-orcamento/gerar.mjs                  # work/video-simulador/como-usar-o-simulador.{mp4,vtt,jpg}
+node scripts/video-orcamento/gerar.mjs                  # public/como-usar-o-simulador.{mp4,vtt,jpg}
 ```
 
-O MP4 não vai para o git nem para o site.
+No portal, abre pelo botão **Ver como usar**, na página do simulador (o botão não aparece nas telas fotografadas).
