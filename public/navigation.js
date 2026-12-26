@@ -28,7 +28,7 @@ function skeletonPage(){
 }
 const toTop=()=>window.scrollTo({top:0,behavior:'instant'});
 async function loadDashboard(){state.data=await api('/dashboard');}
-const lightPages=['profile','learn','finance-dashboard','finance-club','finance-family','stock','billing','messages','pricing'];
+const lightPages=['profile','learn','finance-dashboard','finance-club','finance-family','stock','billing','messages','pricing','simulator'];
 async function goTo(page,{scroll=0,fresh=false}={}){
  if(state.wizard&&state.page==='new'&&$('#wizard-form'))captureWizard();
  const mine=++view,painted=Boolean(state.data)&&pageReady(page);

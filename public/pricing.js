@@ -50,6 +50,8 @@ function pricingStripHtml(){
  return `<div class="pricing-equation">${costs.join(op('+'))}${op('=')}${tile('wallet','Custo',r.cost,'','cost')}${op('+')}${tile('spark','Lucro',r.profit,pricingPercent(r.margin),'profit')}${op('=')}${tile('tag','Preço',r.price,'por peça','price')}</div>
  <p class="pricing-note">${icon('shield')}<span>Nunca venda abaixo de <b>${money(r.cost)}</b>. Preço arredondado para terminar em ,90.</span></p>`;
 }
+// A foto e a imagem do orçamento também servem ao simulador (simulator.js).
+const pricingQuote=()=>{const p=pricingState(),r=pricingCalc(p);return {name:p.name,price:r.price,quantity:r.quantity,chip:`${pricingLevel(p)[1]} · feito em impressão 3D`};};
 function pricingPhotoHtml(){
  const photo=state.pricingPhoto;
  return `<label class="quote-photo ${photo?'has-photo':''}" title="Anexar foto da peça">${photo?`<img src="${photo}" alt="Foto da peça">`:`${icon('image')}<span><b>Foto da peça</b><small>Toque para anexar ou cole a imagem (Ctrl+V)</small></span>`}<input type="file" name="pricing-photo" accept="image/*" hidden></label>${photo?`<button type="button" class="quote-remove" data-action="pricing-photo-remove" aria-label="Remover foto">${icon('close')}</button>`:''}`;
@@ -88,22 +90,22 @@ function pricingRefresh(){
  for(const el of document.querySelectorAll('#pricing-form [data-when]'))el.hidden=!p[el.dataset.when];
  $('#pricing-strip').innerHTML=pricingStripHtml();$('#pricing-result').innerHTML=pricingResultHtml();$('.pricing-sticky').innerHTML=pricingStickyHtml();
 }
-function pricingCopyText(){
- const p=pricingState(),r=pricingCalc(p);
- return [`Orçamento · Clube Maker 3D Emersol`,p.name?`Peça: ${p.name}`:'',`Quantidade: ${r.quantity}`,`Valor por peça: ${money(r.price)}`,r.quantity>1?`Total: ${money(r.price*r.quantity)}`:'','maker3d.emersol.ai'].filter(Boolean).join('\n');
+function pricingCopyText(q=pricingQuote()){
+ return [`Orçamento · Clube Maker 3D Emersol`,q.name?`Peça: ${q.name}`:'',`Quantidade: ${q.quantity}`,`Valor por peça: ${money(q.price)}`,q.quantity>1?`Total: ${money(q.price*q.quantity)}`:'','maker3d.emersol.ai'].filter(Boolean).join('\n');
 }
 // Foto anexada, colada ou arrastada: fica só na memória do navegador (URL temporária).
+const pricingPhotoChanged=()=>state.page==='simulator'?simulatorRefresh():pricingRefresh();
 function pricingSetPhoto(file){
  if(!file?.type?.startsWith('image/'))return toast('Escolha um arquivo de imagem.');
  if(state.pricingPhoto)URL.revokeObjectURL(state.pricingPhoto);
- state.pricingPhoto=URL.createObjectURL(file);pricingRefresh();
+ state.pricingPhoto=URL.createObjectURL(file);pricingPhotoChanged();
 }
 const pricingLoadImage=src=>new Promise((ok,fail)=>{const img=new Image();img.onload=()=>ok(img);img.onerror=fail;img.src=src;});
 function pricingRound(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
 function pricingFit(ctx,text,max){if(ctx.measureText(text).width<=max)return text;while(text&&ctx.measureText(text+'…').width>max)text=text.slice(0,-1);return text+'…';}
 // Imagem do orçamento (1080×1350, formato de post), sempre com a logo do clube.
-async function pricingImage(){
- const p=pricingState(),r=pricingCalc(p),level=pricingLevel(p),W=1080,H=1350,c=document.createElement('canvas'),ctx=c.getContext('2d');
+async function pricingImage(q=pricingQuote()){
+ const W=1080,H=1350,c=document.createElement('canvas'),ctx=c.getContext('2d');
  const font=getComputedStyle(document.body).fontFamily||'sans-serif',f=(w,s)=>`${w} ${s}px ${font}`;
  c.width=W;c.height=H;
  const bg=ctx.createLinearGradient(0,0,W,H);bg.addColorStop(0,'#1d3560');bg.addColorStop(1,'#101c33');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
@@ -115,27 +117,28 @@ async function pricingImage(){
  if(state.pricingPhoto){const img=await pricingLoadImage(state.pricingPhoto),s=Math.max(box[2]/img.width,box[3]/img.height);ctx.fillStyle='#0b1426';ctx.fillRect(...box);ctx.drawImage(img,box[0]+(box[2]-img.width*s)/2,box[1]+(box[3]-img.height*s)/2,img.width*s,img.height*s);}
  else{ctx.fillStyle='#ffffff10';ctx.fillRect(...box);ctx.globalAlpha=.9;ctx.drawImage(logo,W/2-170,box[1]+120,340,340);ctx.globalAlpha=1;}
  ctx.restore();
- ctx.fillStyle='#fff';ctx.font=f(800,60);ctx.fillText(pricingFit(ctx,p.name||'Sua peça em 3D',W-120),60,950);
- ctx.font=f(700,30);const chip=`${level[1]} · feito em impressão 3D`,cw=ctx.measureText(chip).width+48;pricingRound(ctx,60,980,cw,56,28);ctx.fillStyle='#ff6328';ctx.fill();ctx.fillStyle='#fff';ctx.fillText(chip,84,1018);
- ctx.fillStyle='#13c4d0';ctx.font=f(800,150);ctx.fillText(money(r.price),56,1200);
- ctx.fillStyle='#c9d6ea';ctx.font=f(600,34);ctx.fillText(r.quantity>1?`por peça · ${r.quantity} peças = ${money(r.price*r.quantity)}`:'por peça',62,1252);
+ ctx.fillStyle='#fff';ctx.font=f(800,60);ctx.fillText(pricingFit(ctx,q.name||'Sua peça em 3D',W-120),60,950);
+ ctx.font=f(700,30);const chip=q.chip,cw=ctx.measureText(chip).width+48;pricingRound(ctx,60,980,cw,56,28);ctx.fillStyle='#ff6328';ctx.fill();ctx.fillStyle='#fff';ctx.fillText(chip,84,1018);
+ ctx.fillStyle='#13c4d0';let size=150;do ctx.font=f(800,size);while(ctx.measureText(money(q.price)).width>W-120&&(size-=6)>60);ctx.fillText(money(q.price),56,1200);
+ ctx.fillStyle='#c9d6ea';ctx.font=f(600,34);ctx.fillText(q.quantity>1?`por peça · ${q.quantity} peças = ${money(q.price*q.quantity)}`:'por peça',62,1264);
  ctx.fillStyle='#ffcf54';ctx.fillRect(0,H-14,W,14);
  ctx.fillStyle='#8ea3c2';ctx.font=f(600,26);ctx.textAlign='right';ctx.fillText(`maker3d.emersol.ai · ${new Date().toLocaleDateString('pt-BR')}`,W-60,H-44);
  return new Promise(ok=>c.toBlob(ok,'image/png'));
 }
-const pricingFileName=()=>`orcamento-${(pricingState().name||'peca').normalize('NFD').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()||'peca'}.png`;
-function pricingDownload(blob){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=pricingFileName();document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
+const pricingFileName=(q=pricingQuote())=>`orcamento-${(q.name||'peca').normalize('NFD').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase()||'peca'}.png`;
+function pricingDownload(blob,q){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=pricingFileName(q);document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
+async function pricingShare(q=pricingQuote()){
+ const blob=await pricingImage(q),file=new File([blob],pricingFileName(q),{type:'image/png'});
+ if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file],title:'Orçamento · Clube Maker 3D Emersol',text:pricingCopyText(q)});}catch(e){if(e.name!=='AbortError')pricingDownload(blob,q);}}
+ else{pricingDownload(blob,q);toast('Imagem baixada. Envie para o cliente junto com a conversa.');}
+}
+async function pricingCopy(q=pricingQuote()){const text=pricingCopyText(q);try{await navigator.clipboard.writeText(text);toast('Orçamento copiado. Cole na conversa com o cliente.');}catch{modal('Copie o orçamento',`<textarea readonly rows="6">${esc(text)}</textarea>`);}}
 async function pricingAction(action){
  if(action==='pricing-reset'){state.pricing=pricingDefaults();if(state.pricingPhoto)URL.revokeObjectURL(state.pricingPhoto);state.pricingPhoto=null;render();return true;}
- if(action==='pricing-photo-remove'){URL.revokeObjectURL(state.pricingPhoto);state.pricingPhoto=null;pricingRefresh();return true;}
- if(action==='pricing-copy'){const text=pricingCopyText();try{await navigator.clipboard.writeText(text);toast('Orçamento copiado. Cole na conversa com o cliente.');}catch{modal('Copie o orçamento',`<textarea readonly rows="6">${esc(text)}</textarea>`);}return true;}
+ if(action==='pricing-photo-remove'){URL.revokeObjectURL(state.pricingPhoto);state.pricingPhoto=null;pricingPhotoChanged();return true;}
+ if(action==='pricing-copy'){await pricingCopy();return true;}
  if(action==='pricing-download'){pricingDownload(await pricingImage());toast('Imagem do orçamento baixada.');return true;}
- if(action==='pricing-share'){
-  const blob=await pricingImage(),file=new File([blob],pricingFileName(),{type:'image/png'});
-  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file],title:'Orçamento · Clube Maker 3D Emersol',text:pricingCopyText()});}catch(e){if(e.name!=='AbortError')pricingDownload(blob);}}
-  else{pricingDownload(blob);toast('Imagem baixada. Envie para o cliente junto com a conversa.');}
-  return true;
- }
+ if(action==='pricing-share'){await pricingShare();return true;}
  return false;
 }
 document.addEventListener('input',e=>{
@@ -145,7 +148,7 @@ document.addEventListener('input',e=>{
  pricingRefresh();
 });
 document.addEventListener('change',e=>{if(e.target.name==='pricing-photo'&&e.target.files[0])pricingSetPhoto(e.target.files[0]);});
-document.addEventListener('paste',e=>{if(state.page!=='pricing')return;const file=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(file){e.preventDefault();pricingSetPhoto(file);}});
+document.addEventListener('paste',e=>{if(!['pricing','simulator'].includes(state.page))return;const file=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));if(file){e.preventDefault();pricingSetPhoto(file);}});
 document.addEventListener('dragover',e=>{if(e.target.closest?.('.quote-photo'))e.preventDefault();});
 document.addEventListener('drop',e=>{if(!e.target.closest?.('.quote-photo'))return;e.preventDefault();pricingSetPhoto(e.dataTransfer.files[0]);});
 // Lembra quais cartões ficaram abertos ao voltar para a calculadora ("toggle" não borbulha).
