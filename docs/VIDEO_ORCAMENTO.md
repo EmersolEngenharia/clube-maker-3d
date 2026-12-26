@@ -1,9 +1,11 @@
 # Vídeo "Como pedir seu orçamento" e simulador
 
 - **Aprender › Como pedir seu orçamento**: vídeo, passo a passo, exemplo da conta e dúvidas comuns (`public/simulator.js`).
-- **Início (famílias)**: simulador de orçamento. Padrão: R$ 5,00 por hora e R$ 150,00 por kg de filamento
-  (`simulatorDefaults`, em centavos). O usuário pode mudar os valores na tela; nada é salvo.
-  O orçamento da equipe continua usando a hora e o filamento de *Configurações do clube*. Ao mudar um, confira o outro.
+- **Simulador de orçamento** (menu de famílias e equipe, com atalho no topo do Início): custo bruto = tempo × hora + peso
+  × filamento; o preço de venda é livre e a imagem sai sem o custo. Não cria projeto e nada é salvo.
+  Padrão: R$ 5,00 por hora e R$ 150,00 por kg (`simulatorDefaults`, em centavos), editáveis na tela.
+  O orçamento da equipe continua usando *Configurações do clube*. A *Calculadora de preço* segue à parte, com as regras
+  dela (reserva de 20% e lucro mínimo de 100%); as duas usam a mesma imagem (`pricing.js`).
 
 ## Refazer o vídeo
 

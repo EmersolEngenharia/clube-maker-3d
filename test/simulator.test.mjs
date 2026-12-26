@@ -17,6 +17,8 @@ test('simulador soma tempo e filamento com os valores padrão do clube',()=>{
  assert.equal(calc({h:'',m:'150',g:'0',...values}).total,calc({h:'2',m:'30',g:'',...values}).total);
  assert.equal(calc({h:'2,5',m:'',g:'',...values}).minutes,150);
  assert.equal(calc({h:'-3',m:'abc',g:'-10',...values}).total,0);
+ const v=calc({h:'2',g:'40',q:'3',sale:'40',...values});assert.deepEqual([v.quantity,v.sale,v.profit],[3,4000,2400]);
+ assert.equal(calc({h:'2',g:'40',sale:'10',...values}).profit,-600,'preço livre, mesmo abaixo do custo');
  assert.deepEqual([time(0),time(45),time(120),time(150)],['0 min','45 min','2 h','2 h 30 min']);
 });
 
