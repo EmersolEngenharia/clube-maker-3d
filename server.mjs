@@ -209,6 +209,7 @@ async function handle(req,res){
     const url=new URL(req.url,'http://localhost'), path=url.pathname, method=req.method;
     validateRequest(req);
     if(!path.startsWith('/api/')){
+      const media=staticMedia.get(path);if(media&&['GET','HEAD'].includes(method)){sendMedia(req,res,media);return;}
       const file=staticFiles.get(path);if(!file||!['GET','HEAD'].includes(method))fail('Página não encontrada.',404);
       const encodings=String(req.headers['accept-encoding']||'').split(',').map(v=>v.trim().split(';'));const accepts=name=>encodings.some(([n,...params])=>n===name&&!params.some(p=>/^q=0(?:\.0*)?$/.test(p.trim())));
       const encoding=accepts('br')?'br':accepts('gzip')?'gzip':null,bytes=encoding?file[encoding]:file.bytes,etag=file.etags[encoding||'identity'];
@@ -494,9 +495,23 @@ const scheduleTick=()=>{void schedule.tick().then(()=>automation.tick()).catch((
 const scheduleTimer=setInterval(scheduleTick,60000);scheduleTimer.unref();
 // Static assets are compressed once at startup. index.html points to /file?v=<hash>, so browsers
 // can keep CSS/JS for a year and skip revalidation; a new release changes the hash.
-const staticTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'};
+const staticTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.vtt':'text/vtt; charset=utf-8','.mp4':'video/mp4','.jpg':'image/jpeg'};
 function staticEntry(bytes,file){const gzip=gzipSync(bytes,{level:9}),br=brotliCompressSync(bytes,{params:{[zlibConstants.BROTLI_PARAM_QUALITY]:11}});return {bytes,gzip,br,version:hash(bytes).slice(0,16),etags:{identity:'"'+hash(bytes)+'"',gzip:'"'+hash(gzip)+'"',br:'"'+hash(br)+'"'},type:staticTypes[extname(file)]};}
-const staticFiles=new Map(Object.entries({'/app.js':'app.js','/features.js':'features.js','/navigation.js':'navigation.js','/mobile.css':'mobile.css','/operations.js':'operations.js','/billing.js':'billing.js','/credits.js':'credits.js','/messages.js':'messages.js','/gallery.js':'gallery.js','/schedule.js':'schedule.js','/schedule.css':'schedule.css','/terms.js':'terms.js','/pricing.js':'pricing.js','/styles.css':'styles.css','/themes.css':'themes.css','/art.svg':'art.svg','/brand.css':'brand.css','/brand-icon.svg':'brand-icon.svg','/favicon.svg':'favicon.svg','/guia-impressao-3d.html':'guia-impressao-3d.html','/guia-vitrine.html':'guia-vitrine.html'}).map(([url,file])=>[url,staticEntry(readFileSync(join(root,'public',file)),file)]));
+const staticFiles=new Map(Object.entries({'/app.js':'app.js','/features.js':'features.js','/navigation.js':'navigation.js','/mobile.css':'mobile.css','/operations.js':'operations.js','/billing.js':'billing.js','/credits.js':'credits.js','/messages.js':'messages.js','/gallery.js':'gallery.js','/schedule.js':'schedule.js','/schedule.css':'schedule.css','/terms.js':'terms.js','/pricing.js':'pricing.js','/simulator.js':'simulator.js','/como-pedir-orcamento.vtt':'como-pedir-orcamento.vtt','/styles.css':'styles.css','/themes.css':'themes.css','/art.svg':'art.svg','/brand.css':'brand.css','/brand-icon.svg':'brand-icon.svg','/favicon.svg':'favicon.svg','/guia-impressao-3d.html':'guia-impressao-3d.html','/guia-vitrine.html':'guia-vitrine.html'}).map(([url,file])=>[url,staticEntry(readFileSync(join(root,'public',file)),file)]));
+// Vídeo e capa já são comprimidos: ficam fora do gzip/brotli e aceitam Range, que o Safari exige para tocar.
+const staticMedia=new Map(['como-pedir-orcamento.mp4','como-pedir-orcamento.jpg'].map(file=>{const bytes=readFileSync(join(root,'public',file));return ['/'+file,{bytes,etag:'"'+hash(bytes)+'"',type:staticTypes[extname(file)]}];}));
+function sendMedia(req,res,file){
+ res.setHeader('Cache-Control','public, max-age=86400');res.setHeader('ETag',file.etag);res.setHeader('Accept-Ranges','bytes');
+ if(req.headers['if-none-match']===file.etag){res.writeHead(304);res.end();return;}
+ const size=file.bytes.length,m=String(req.headers.range||'').match(/^bytes=(\d*)-(\d*)$/),stale=req.headers['if-range']&&req.headers['if-range']!==file.etag;
+ let start=0,end=size-1,status=200;
+ if(m&&(m[1]||m[2])&&!stale){
+  if(m[1]){start=Number(m[1]);if(m[2])end=Math.min(Number(m[2]),end);}else start=Math.max(0,size-Number(m[2]));
+  if(start>end){res.writeHead(416,{'Content-Range':`bytes */${size}`});res.end();return;}
+  status=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${size}`);
+ }
+ res.writeHead(status,{'Content-Type':file.type,'Content-Length':end-start+1});res.end(req.method==='HEAD'?undefined:file.bytes.subarray(start,end+1));
+}
 // The member guides are also offered as standalone pages, so their stylesheet stays inline and is allowed by hash.
 for(const page of ['/guia-impressao-3d.html','/guia-vitrine.html']){const guide=staticFiles.get(page),style=guide.bytes.toString('utf8').match(/<style>([\s\S]*?)<\/style>/)[1];guide.csp=`default-src 'none'; style-src 'sha256-${createHash('sha256').update(style).digest('base64')}'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;}
 staticFiles.set('/',staticEntry(Buffer.from(readFileSync(join(root,'public','index.html'),'utf8').replace(/(href|src)="(\/[\w.-]+\.(?:css|js|svg))"/g,(m,attr,url)=>staticFiles.has(url)?`${attr}="${url}?v=${staticFiles.get(url).version}"`:m)),'index.html'));
