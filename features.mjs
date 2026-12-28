@@ -60,7 +60,7 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
    const inv=await one('SELECT * FROM enrollment_invites WHERE token=? AND expires>?',hash(str(b.token,'Convite',150)),Date.now());
    if(!inv||inv.uses>=inv.max_uses)fail('Convite indisponível.',410);
    if(await one('SELECT id FROM users WHERE email=?',email))fail('Este e-mail já está cadastrado.');
-   if(Number((await one('SELECT COUNT(*) n FROM families')).n)>=10)fail('Todas as 10 vagas do piloto estão ocupadas. Fale com a equipe.');
+   if(Number((await one('SELECT COUNT(*) n FROM families WHERE archived_at IS NULL')).n)>=10)fail('Todas as 10 vagas do piloto estão ocupadas. Fale com a equipe.');
    const c=await config(),fid=Number((await run('INSERT INTO families(name,plan,allowance,created) VALUES(?,?,?,?)',familyName,b.plan,Math.round(c.hours*60),now())).lastInsertRowid);
    const id=Number((await run('INSERT INTO users(email,name,password,role,family_id) VALUES(?,?,?,?,?)',email,name,await password(b.password),'guardian',fid)).lastInsertRowid);
    await automation.enrolled(fid,id,b);await savePreference(id,b);await run('UPDATE enrollment_invites SET uses=uses+1 WHERE token=?',inv.token);await login(res,id,req);json(res,{ok:true});return true;
@@ -99,6 +99,13 @@ export function createFeatures({db,quota,storage,fail,str,integer,body,json,conf
     const balance=await quota.balance(id);if(allowance<balance.baseAllowance-balance.baseAvailable)fail('A franquia não pode ficar abaixo das horas da franquia já usadas e reservadas neste mês.');
    }
    await run('UPDATE families SET name=?,plan=?,allowance=? WHERE id=?',str(b.name,'Família',80),plan,allowance,id);await audit(u,'family.edit',id);json(res,{ok:true});return true;
+  }
+  const archive=path.match(/^\/api\/families\/(\d+)\/(archive|restore)$/);
+  if(archive&&method==='POST'){
+   need(canOperate(u));const id=Number(archive[1]),f=await one('SELECT * FROM families WHERE id=?',id);if(!f)fail('Família não encontrada.',404);
+   if(archive[2]==='archive'){if(!f.archived_at)await run('UPDATE families SET archived_at=? WHERE id=?',now(),id);await audit(u,'family.archive',id);}
+   else{if(f.archived_at){if(Number((await one('SELECT COUNT(*) n FROM families WHERE archived_at IS NULL')).n)>=10)fail('O piloto está limitado a 10 famílias ativas. Arquive outra família antes de reativar esta.');await run('UPDATE families SET archived_at=NULL WHERE id=?',id);}await audit(u,'family.restore',id);}
+   json(res,{ok:true,archived:archive[2]==='archive'});return true;
   }
   if(path==='/api/dependents'&&method==='POST'){
    const b=await body(req),fid=integer(b.familyId,'Família',1,2147483647);await familyAccess(fid,u);

@@ -25,7 +25,7 @@ export function createTerms({db,fail,str,body,json,config,broadcasts,clock=()=>n
  async function admin(){
   const published='(SELECT MAX(version) FROM terms_versions WHERE published_at IS NOT NULL)';
   const {current:[c],draft:[d],versions,...rest}=await db.snapshot({current:currentSpec,draft:{sql:draftSQL},versions:{sql:'SELECT v.version,v.title,v.published_at,u.name published_by,(SELECT COUNT(*) FROM terms_acceptances a WHERE a.version=v.version) accepted FROM terms_versions v LEFT JOIN users u ON u.id=v.published_by WHERE v.published_at IS NOT NULL ORDER BY v.version DESC'},
-   families:{sql:`SELECT f.id,f.name,(SELECT a.name FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published} ORDER BY a.accepted_at LIMIT 1) accepted_by,(SELECT MIN(a.accepted_at) FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published}) accepted_at FROM families f ORDER BY f.name`}});
+   families:{sql:`SELECT f.id,f.name,(SELECT a.name FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published} ORDER BY a.accepted_at LIMIT 1) accepted_by,(SELECT MIN(a.accepted_at) FROM terms_acceptances a WHERE a.family_id=f.id AND a.version=${published}) accepted_at FROM families f WHERE f.archived_at IS NULL ORDER BY f.name`}});
   const families=c?rest.families:[];
   return {current:view(c),draft:d?{version:d.version,title:d.title,body:d.body,updated:d.updated}:null,versions:versions.map(v=>({...v,accepted:Number(v.accepted)})),families:families.map(f=>({id:f.id,name:f.name,acceptedBy:f.accepted_by||null,acceptedAt:f.accepted_at||null}))};
  }
@@ -58,7 +58,7 @@ export function createTerms({db,fail,str,body,json,config,broadcasts,clock=()=>n
    await run('UPDATE terms_versions SET published_at=?,published_by=?,updated=? WHERE version=?',stamp(),u.id,stamp(),d.version);
    await run('INSERT INTO audit_log(user_id,action,target,created) VALUES(?,?,?,?)',u.id,'terms.publish','v'+d.version,stamp());
    let told=0;
-   for(const f of await all('SELECT id FROM families ORDER BY id')){try{told+=(await broadcasts.notifyFamily({authorId:u.id,familyId:f.id,text:`Olá, {nome}! O regulamento do Clube Maker 3D ${d.version>1?'foi atualizado':'foi publicado'} (versão ${d.version}). Para continuar agendando e aprovando impressões, leia e aceite no portal: ${env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai'}/?regulamento=1`})).queued||0;}catch{console.error('Falha ao avisar família sobre o regulamento.');}}
+   for(const f of await all('SELECT id FROM families WHERE archived_at IS NULL ORDER BY id')){try{told+=(await broadcasts.notifyFamily({authorId:u.id,familyId:f.id,text:`Olá, {nome}! O regulamento do Clube Maker 3D ${d.version>1?'foi atualizado':'foi publicado'} (versão ${d.version}). Para continuar agendando e aprovando impressões, leia e aceite no portal: ${env.PUBLIC_ORIGIN||'https://maker3d.emersol.ai'}/?regulamento=1`})).queued||0;}catch{console.error('Falha ao avisar família sobre o regulamento.');}}
    json(res,{ok:true,version:d.version,notified:told});return true;
   }
   return false;

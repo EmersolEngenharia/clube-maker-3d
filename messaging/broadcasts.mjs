@@ -20,14 +20,15 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
  // Only the club owner (the first administrator account) may send announcements; delegated team admins may not.
  async function owner(u){if(!u||u.role!=='admin')return false;const first=await db.withRequest(()=>db.one("SELECT MIN(id) AS id FROM users WHERE role='admin'"));return Number(first?.id)===Number(u.id);}
  async function need(u){if(!u)fail('Entre na sua conta para continuar.',401);if(!await owner(u))fail('Comunicados são exclusivos do administrador do clube.',403);}
- const recipientsSQL="SELECT u.id,u.name,u.family_id,f.name family,c.whatsapp,CASE WHEN COALESCE(a.primary_guardian_id,(SELECT MIN(x.id) FROM users x WHERE x.family_id=u.family_id AND x.role IN ('guardian','admin')))=u.id THEN 1 ELSE 0 END is_primary FROM users u JOIN families f ON f.id=u.family_id LEFT JOIN guardian_contacts c ON c.user_id=u.id LEFT JOIN family_automation a ON a.family_id=u.family_id WHERE u.role IN ('guardian','admin') ORDER BY f.name,u.name";
+ const recipientsSQL="SELECT u.id,u.name,u.family_id,f.name family,f.archived_at,c.whatsapp,CASE WHEN COALESCE(a.primary_guardian_id,(SELECT MIN(x.id) FROM users x WHERE x.family_id=u.family_id AND x.role IN ('guardian','admin')))=u.id THEN 1 ELSE 0 END is_primary FROM users u JOIN families f ON f.id=u.family_id LEFT JOIN guardian_contacts c ON c.user_id=u.id LEFT JOIN family_automation a ON a.family_id=u.family_id WHERE u.role IN ('guardian','admin') ORDER BY f.name,u.name";
+ const activePeople=rows=>rows.filter(p=>!p.archived_at);
  async function overview(u){await need(u);
   const d=await db.withRequest(()=>db.snapshot({
    people:{sql:recipientsSQL},
    broadcasts:{sql:'SELECT b.id,b.body,b.audience,b.media_name,b.media_kind,b.created,u.name author FROM broadcasts b JOIN users u ON u.id=b.author_id ORDER BY b.created DESC LIMIT 60'},
    deliveries:{sql:'SELECT d.id,d.broadcast_id,d.status,d.last_error,d.delivery_status,d.updated,u.name,f.name family FROM broadcast_deliveries d JOIN users u ON u.id=d.user_id LEFT JOIN families f ON f.id=d.family_id WHERE d.broadcast_id IN (SELECT id FROM broadcasts ORDER BY created DESC LIMIT 60) ORDER BY f.name,u.name'}
   }));
-  const recipients=d.people.map(p=>({id:p.id,name:p.name,familyId:p.family_id,family:p.family,primary:Boolean(Number(p.is_primary)),whatsappEnding:whatsappNumber(p.whatsapp)?.slice(-4)||null}));
+  const recipients=activePeople(d.people).map(p=>({id:p.id,name:p.name,familyId:p.family_id,family:p.family,primary:Boolean(Number(p.is_primary)),whatsappEnding:whatsappNumber(p.whatsapp)?.slice(-4)||null}));
   const history=d.broadcasts.map(b=>{const list=d.deliveries.filter(x=>x.broadcast_id===b.id).map(({broadcast_id,...x})=>x);return {...b,counts:Object.fromEntries(statusOrder.map(s=>[s,list.filter(x=>x.status===s).length])),deliveries:list};});
   return {recipients,history,enabled:enabled()};
  }
@@ -41,7 +42,7 @@ export function createBroadcasts({db,storage,env=process.env,evolution,clock=()=
   if(!['primary','guardians','selected'].includes(b.audience))fail('Escolha os destinatários.');
   const chosen=b.audience==='selected'?[...new Set((Array.isArray(b.userIds)?b.userIds:[]).map(Number))].filter(Number.isInteger):[];
   if(b.audience==='selected'&&!chosen.length)fail('Selecione ao menos um responsável.');
-  const people=await db.withRequest(()=>db.all(recipientsSQL));
+  const people=activePeople(await db.withRequest(()=>db.all(recipientsSQL)));
   const targets=people.filter(p=>whatsappNumber(p.whatsapp)&&(b.audience==='guardians'||(b.audience==='primary'?Number(p.is_primary):chosen.includes(Number(p.id)))));
   if(b.audience==='selected'&&chosen.some(id=>!people.some(p=>Number(p.id)===id)))fail('Responsável não encontrado.');
   if(!targets.length)fail('Nenhum destinatário com WhatsApp válido.');

@@ -61,3 +61,14 @@ test('contatos ocultam contas automáticas sem tirar o Entrar como',()=>{
  assert.match(ops,/data-participant=/);
  assert.doesNotMatch(grab(ops,'contactsHtml'),/Entrar como/);
 });
+
+test('famílias inativas saem da lista ativa e o painel de créditos usa só as ativas',()=>{
+ assert.match(ops,/Mostrar famílias inativas/);
+ assert.match(ops,/Arquivar família/);
+ assert.match(ops,/Reativar família/);
+ assert.match(ops,/familyShowArchived/);
+ assert.match(ops,/archivedFamilies/);
+ assert.match(grab(ops,'adminOverview'),/state\.data\.families\.map/);
+ assert.doesNotMatch(grab(ops,'adminOverview'),/archivedFamilies/);
+ assert.match(grab(ops,'operationsFamilies'),/familyShowArchived/);
+});
