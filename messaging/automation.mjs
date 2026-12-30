@@ -80,7 +80,7 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  // global write lock, so it only runs when a family really lacks (or can now fill) its automation row.
  const read=()=>db.withRequest(()=>db.snapshot({
   missing:{sql:"SELECT 1 AS n WHERE EXISTS(SELECT 1 FROM families f WHERE NOT EXISTS(SELECT 1 FROM family_automation a WHERE a.family_id=f.id)) OR EXISTS(SELECT 1 FROM family_automation a WHERE a.primary_guardian_id IS NULL AND EXISTS(SELECT 1 FROM users u WHERE u.family_id=a.family_id AND u.role IN ('guardian','admin')))"},
-  families:{sql:'SELECT a.*,f.name,f.plan FROM family_automation a JOIN families f ON f.id=a.family_id'+(all?'':' WHERE a.family_id=?')+' ORDER BY a.family_id',params:scope},
+  families:{sql:'SELECT a.*,f.name,f.plan FROM family_automation a JOIN families f ON f.id=a.family_id WHERE '+(all?'f.archived_at IS NULL':'a.family_id=?')+' ORDER BY a.family_id',params:scope},
   guardians:{sql:"SELECT u.id,u.name,u.email,u.family_id,c.whatsapp FROM users u LEFT JOIN guardian_contacts c ON c.user_id=u.id WHERE u.role IN ('guardian','admin') AND u.family_id IS NOT NULL"+(all?'':' AND u.family_id=?')+' ORDER BY u.id',params:scope},
   outbox:{sql:'SELECT id,family_id,kind,status,due_date,report_period,last_error,delivery_status,created,updated FROM whatsapp_outbox'+(all?'':' WHERE family_id=?')+' ORDER BY created DESC LIMIT 100',params:scope}
  }));
@@ -107,7 +107,7 @@ export function createAutomation({db,billing,asaas,env=process.env,evolution,clo
  async function tick(){if(running||!enabled())return;running=true;try{
   await db.transaction(async()=>{await seed();await db.run("UPDATE whatsapp_outbox SET status='needs_review',last_error='Envio interrompido. Confira na Evolution antes de reenviar.',updated=? WHERE status='sending' AND updated<?",stamp(),new Date(clock().getTime()-300000).toISOString());});
   const account=await db.withRequest(()=>db.one('SELECT id,name,email,role FROM users WHERE role=\'admin\' ORDER BY id LIMIT 1'));const ready=account&&(await billing.diagnostic(account)).configured;
-  const families=await db.withRequest(()=>db.all('SELECT a.*,f.plan,f.created family_created FROM family_automation a JOIN families f ON f.id=a.family_id ORDER BY a.family_id'));
+  const families=await db.withRequest(()=>db.all('SELECT a.*,f.plan,f.created family_created FROM family_automation a JOIN families f ON f.id=a.family_id WHERE f.archived_at IS NULL ORDER BY a.family_id'));
   for(const a of families){try{if(a.billing_enabled&&ready){if(['new','blocked'].includes(a.state))await createInitial(a);else if(a.state==='linked')await scanInvoices(a);}if(a.reports_enabled&&a.family_created<day().slice(0,7)+'-01'&&(day().slice(8)>'01'||hour()>=9))await db.transaction(()=>enqueue({key:'report:'+a.family_id+':'+previousMonth(day()),fid:a.family_id,kind:'report',period:previousMonth(day())}));if(ready||!a.billing_enabled)await recovered(a);}catch(e){await failed(a.family_id,e);}}
   // Check connection before claiming messages. Offline instances do not consume jobs.
   let connected=false;try{connected=(await client.diagnostic()).connected;}catch{}if(!connected)return;

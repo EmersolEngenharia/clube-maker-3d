@@ -15,6 +15,7 @@ function grab(source,name){
 
 const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const ops=readFileSync(new URL('../public/operations.js',import.meta.url),'utf8');
+const features=readFileSync(new URL('../public/features.js',import.meta.url),'utf8');
 const pick=state=>new Function('state',grab(app,'defaultParticipant')+'\nreturn defaultParticipant();')(state);
 const contacts=members=>new Function('members','esc','adminUser','btn',grab(ops,'contactsHtml')+'\nreturn contactsHtml(members);')(members,v=>String(v??''),()=>false,(label,action)=>`<button data-action="${action}">${label}</button>`);
 
@@ -60,4 +61,18 @@ test('contatos ocultam contas automáticas sem tirar o Entrar como',()=>{
  assert.match(ops,/'family-enter'/);
  assert.match(ops,/data-participant=/);
  assert.doesNotMatch(grab(ops,'contactsHtml'),/Entrar como/);
+});
+
+test('famílias inativas saem da lista ativa e o painel de créditos usa só as ativas',()=>{
+ assert.match(ops,/Mostrar famílias inativas/);
+ assert.match(ops,/Arquivar família/);
+ assert.match(ops,/Reativar família/);
+ assert.match(ops,/familyShowArchived/);
+ assert.match(ops,/archivedFamilies/);
+ assert.match(grab(ops,'adminOverview'),/state\.data\.families\.map/);
+ assert.doesNotMatch(grab(ops,'adminOverview'),/archivedFamilies/);
+ assert.match(grab(ops,'operationsFamilies'),/familyShowArchived/);
+ assert.match(features,/Arquivar não cancela a assinatura no Asaas: o cancelamento no Asaas precisa ser feito manualmente/);
+ assert.doesNotMatch(features,/mensalidade recorrente deixa de ser cobrada/);
+ assert.doesNotMatch(ops,/mensalidade recorrente deixa de ser cobrada/);
 });

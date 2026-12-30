@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
+import {createDatabase} from '../db.mjs';
+
+test('arquivo SQLite antigo ganha archived_at nulo e as famílias seguem ativas',async t=>{
+ if((process.env.DATABASE_MODE||'sqlite')!=='sqlite')return;
+ const dir=await mkdtemp(join(tmpdir(),'maker-archive-sql-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const sql=new DatabaseSync(join(dir,'maker.sqlite'));
+ sql.exec("CREATE TABLE families(id INTEGER PRIMARY KEY,name TEXT NOT NULL,plan TEXT NOT NULL DEFAULT 'monthly',allowance INTEGER NOT NULL DEFAULT 720,created TEXT NOT NULL)");
+ sql.exec("INSERT INTO families(id,name,created) VALUES(1,'Família Antiga','2026-01-01')");
+ sql.close();
+ const db=await createDatabase({data:dir});
+ t.after(()=>db.close());
+ const row=await db.one('SELECT id,name,archived_at FROM families WHERE id=1');
+ assert.equal(row.name,'Família Antiga');
+ assert.equal(row.archived_at,null);
+});
+
+test('inativar e reativar família preserva histórico e some do painel ativo',async t=>{
+ const data=await mkdtemp(join(tmpdir(),'maker-archive-'));
+ const child=spawn(process.execPath,['server.mjs'],{cwd:new URL('..',import.meta.url),env:{...process.env,DATA_DIR:data,PORT:'3211',HOST:'127.0.0.1',MODEL_LOOKUP:'off',ASAAS_API_KEY:'',ASAAS_WEBHOOK_TOKEN:''},stdio:['ignore','pipe','pipe']});
+ t.after(async()=>{if(child.exitCode===null){child.kill();await once(child,'exit');}await rm(data,{recursive:true,force:true});});
+ await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw new Error('Servidor não iniciou.');})]);
+ const base='http://127.0.0.1:3211',pass='Testing123!';
+ function client(){let cookie='';return async(path,b,status=200)=>{const r=await fetch(base+'/api'+path,{method:b===undefined?'GET':'POST',headers:{...(b===undefined?{}:{'Content-Type':'application/json'}),Cookie:cookie},body:b===undefined?undefined:JSON.stringify(b)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const value=await r.json();assert.equal(r.status,status,`${path}: ${JSON.stringify(value)}`);return value;};}
+ const admin=client(),guardian=client(),other=client();
+ await admin('/setup',{name:'Equipe',email:'admin@archive.test',password:pass});
+ const family=await admin('/families',{name:'Família Arquivo',plan:'monthly'});
+ const rival=await admin('/families',{name:'Família Ativa',plan:'monthly'});
+ const inv=await admin('/invites',{familyId:family.id,role:'guardian'}),oinv=await admin('/invites',{familyId:rival.id,role:'guardian'});
+ await guardian('/register',{token:inv.token,name:'Marina',email:'marina@archive.test',password:pass});
+ await other('/register',{token:oinv.token,name:'Paulo',email:'paulo@archive.test',password:pass});
+ await admin('/billing/credits/adjust',{familyId:family.id,cents:25000,reason:'Saldo inicial de teste',requestKey:'archive-balance-01'});
+ await admin('/payments',{familyId:family.id,description:'Mensalidade de teste',cents:15000,requestKey:'archive-fee-0001'});
+ const project=await guardian('/projects',{name:'Peça arquivo',description:'Histórico',participant:'Marina',kind:'idea',size:'Pequeno',color:'Azul',quantity:1});
+ await guardian(`/projects/${project.id}/submit`,{});
+ const before=await admin('/dashboard');
+ assert.equal(before.families.some(f=>f.id===family.id),true);
+ assert.equal((before.archivedFamilies||[]).length,0);
+ const creditsBefore=await admin('/billing/credits?family='+family.id);
+ assert.equal(creditsBefore.balance,40000);
+ const paymentsBefore=(await admin('/finance?scope=club&from=2000-01-01&to=2099-12-31')).entries.filter(e=>e.family_id===family.id);
+ assert.ok(paymentsBefore.length>=1);
+
+ await guardian(`/families/${family.id}/archive`,{},403);
+ await admin(`/families/${family.id}/archive`,{});
+ const archived=await admin('/dashboard');
+ assert.equal(archived.families.some(f=>f.id===family.id),false);
+ assert.equal(archived.families.some(f=>f.id===rival.id),true);
+ assert.equal(archived.archivedFamilies.some(f=>f.id===family.id),true);
+ assert.equal(archived.archivedFamilies.find(f=>f.id===family.id).credits.balance,40000);
+ assert.equal(archived.projects.some(p=>p.id===project.id&&p.family_name==='Família Arquivo'),true);
+ const creditsAfter=await admin('/billing/credits?family='+family.id);
+ assert.equal(creditsAfter.balance,40000);
+ assert.deepEqual(creditsAfter.entries.map(e=>e.kind).sort(),creditsBefore.entries.map(e=>e.kind).sort());
+ const paymentsAfter=(await admin('/finance?scope=club&from=2000-01-01&to=2099-12-31')).entries.filter(e=>e.family_id===family.id);
+ assert.equal(paymentsAfter.length,paymentsBefore.length);
+ assert.equal(paymentsAfter[0].family_name,'Família Arquivo');
+ const own=await guardian('/dashboard');
+ assert.equal(own.family.id,family.id);
+ assert.equal(own.family.archived_at!=null,true);
+ assert.equal((await guardian('/projects/'+project.id)).name,'Peça arquivo');
+ const messages=await admin('/messages');
+ assert.equal((messages.recipients||[]).some(r=>r.familyId===family.id),false);
+ assert.equal((messages.recipients||[]).some(r=>r.familyId===rival.id),true);
+
+ await admin(`/families/${family.id}/restore`,{});
+ const restored=await admin('/dashboard');
+ assert.equal(restored.families.some(f=>f.id===family.id),true);
+ assert.equal(restored.archivedFamilies.some(f=>f.id===family.id),false);
+ assert.equal((await admin('/billing/credits?family='+family.id)).balance,40000);
+ assert.equal((await guardian('/projects/'+project.id)).id,project.id);
+});
